@@ -150,8 +150,12 @@ module Pgbus
       # streams_test_mode (Pgbus::Testing.fake!/inline!), with streams
       # disabled, and in a schema rake task. Never raises into the request: a
       # failure is reported, and a request START_RETRY_SECONDS later tries
-      # again. Once started, it costs one atomic read.
+      # again. Once started, it costs one atomic read. A no-op off the main
+      # Ractor: the streamer and this bookkeeping are the main Ractor's
+      # process state, which a request served in another Ractor cannot read.
       def start_listening!
+        return unless Pgbus::Shareable.main_ractor?
+
         pid = ::Process.pid
         return if started_pid == pid
         return unless subscribed? && startable?

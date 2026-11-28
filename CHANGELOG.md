@@ -6,6 +6,8 @@
 
 ### Fixed
 
+- **A request served in a non-main Ractor passes `Signals::Middleware`** (#698). The middleware, installed whenever streams are enabled, read `Pgbus::Signals.@started_pid` on every request, and a non-main Ractor cannot read it: every request served there raised `Ractor::IsolationError`, with or without process signals. `Signals.start_listening!` is now a no-op off the main Ractor, whose process state the streamer is. The Ractor canary covers a request through the middleware.
+
 ### Security
 
 ## [1.1.2] - 2026-11-27
