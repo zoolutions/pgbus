@@ -150,11 +150,12 @@ module Pgbus
       # streams_test_mode (Pgbus::Testing.fake!/inline!), with streams
       # disabled, and in a schema rake task. Never raises into the request: a
       # failure is reported, and a request START_RETRY_SECONDS later tries
-      # again. Once started, it costs one atomic read. A no-op off the main
-      # Ractor: the streamer and this bookkeeping are the main Ractor's
-      # process state, which a request served in another Ractor cannot read.
+      # again. Once started, it costs one atomic read. The streamer and this
+      # bookkeeping are the main Ractor's process state, which a request
+      # served in another Ractor cannot read: it asks the main Ractor instead
+      # (start_from_other_ractor).
       def start_listening!
-        return unless Pgbus::Shareable.main_ractor?
+        return start_from_other_ractor unless Pgbus::Shareable.main_ractor?
 
         pid = ::Process.pid
         return if started_pid == pid
@@ -196,6 +197,22 @@ module Pgbus
       end
 
       private
+
+      # The first request each non-main Ractor serves in a process runs
+      # start_listening! on the main Ractor, through
+      # ActiveSupport::Ractors.on_main (Rails 8.2). Without it nothing starts
+      # the streamer from that Ractor, and a process that serves every
+      # request there only receives signals once an SSE connection (or code
+      # on the main Ractor) starts it.
+      def start_from_other_ractor
+        pid = ::Process.pid
+        return if ::Ractor.current[:pgbus_signals_start_pid] == pid
+        return unless defined?(::ActiveSupport::Ractors) && ::ActiveSupport::Ractors.respond_to?(:on_main)
+
+        ::Ractor.current[:pgbus_signals_start_pid] = pid
+        ::ActiveSupport::Ractors.on_main(self) { start_listening! }
+        nil
+      end
 
       def started_pid
         # An AtomicReference built at load and never reassigned: reading it
