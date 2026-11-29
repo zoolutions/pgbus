@@ -79,6 +79,8 @@ RSpec.describe "A connection lost inside a PGMQ transaction (integration)", :int
       Pgbus::Client.new(config)
     end
 
+    before { expect(client).to be_shared_connection } # rubocop:disable RSpec/ExpectInHook
+
     after do
       admin.close
       ActiveRecord::Base.connection.reconnect!
