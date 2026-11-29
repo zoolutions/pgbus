@@ -58,7 +58,11 @@ RSpec.describe Pgbus::Client::NativeStatements do
     described_class.reset!
     real_pgmq_connection_error
     allow(Pgbus::Client).to receive(:load_pgmq_gem!)
-    stub_const("PGMQ::Client", Class.new { def initialize(*, **); end })
+    # A bare stand-in with the one method MidFlightGuard.install calls.
+    stub_const("PGMQ::Client", Class.new do
+      def initialize(*, **); end
+      def connection = Object.new
+    end)
     stub_const("PGMQ::Message", message_class)
     allow(mock_pgmq).to receive(:with_connection).and_yield(raw_conn)
     allow(raw_conn).to receive(:exec_params)
@@ -554,6 +558,8 @@ RSpec.describe Pgbus::Client::NativeStatements do
     before do
       connection_error
       allow(raw_conn).to receive_messages(finished?: false, status: PG::CONNECTION_OK, reset: nil)
+      # The client installs MidFlightGuard on this connection, as on a real one.
+      allow(mock_pgmq).to receive(:connection).and_return(real_connection)
       allow(mock_pgmq).to receive(:with_connection) { |&blk| real_connection.with_connection(&blk) }
       client.native_ready?(queue)
       allow(client).to receive(:sleep)
@@ -614,7 +620,7 @@ RSpec.describe Pgbus::Client::NativeStatements do
     # with_stale_connection_retry, whose fresh attempt would read short again
     # without raising.
     it "is not re-run by the stale-connection retry when the lost connection's text is a stale pattern" do
-      stale = PG::UnableToSend.new("no connection to the server")
+      stale = PG::UnableToSend.new("PQsendQueryPrepared no connection to the server\n")
       calls = 0
       allow(raw_conn).to receive(:exec_prepared).with(statements[:delete].name, [9]) do
         calls += 1
@@ -626,6 +632,61 @@ RSpec.describe Pgbus::Client::NativeStatements do
       expect { client.delete_message("default", 9) }.to raise_error(connection_error, /it may have committed/)
       expect(calls).to eq(2)
       expect(described_class.completion_lost?(PGMQ::Errors::ConnectionError.new("boom"))).to be(false)
+    end
+
+    # pgmq-ruby raises only its re-run's error. A run that failed after its
+    # statement may have reached the server (it may have committed), with a
+    # re-run error that matched a stale-connection pattern, used to read as a
+    # stale connection, and with_stale_connection_retry ran the call a third
+    # time (issue #692 review). TLS EOF wordings are in that pattern list and
+    # are raised on the read side, after the send.
+    {
+      "server closed, then a stale socket" =>
+        ["server closed the connection unexpectedly", "PQsendQueryPrepared no connection to the server\n"],
+      "a TLS SYSCALL EOF, then a stale socket" =>
+        ["PQconsumeInput() SSL SYSCALL error: EOF detected", "PQsendQueryPrepared no connection to the server\n"],
+      "a TLS EOF on both runs" =>
+        ["PQconsumeInput() SSL error: unexpected eof while reading",
+         "PQconsumeInput() SSL error: unexpected eof while reading"],
+      "a refused send, then a TLS EOF on the re-run" =>
+        ["PQsendQueryPrepared no connection to the server\n", "PQconsumeInput() SSL SYSCALL error: EOF detected"]
+    }.each do |sequence, (first, second)|
+      context "with #{sequence}" do
+        def lost_twice(operation, args, rows, first, second)
+          calls = 0
+          allow(raw_conn).to receive(:exec_prepared).with(statements[operation].name, args) do
+            calls += 1
+            raise PG::ConnectionBad, first if calls == 1
+            raise PG::ConnectionBad, second if calls == 2
+
+            pg_result(rows)
+          end
+          -> { calls }
+        end
+
+        it "does not re-run a delete, and the executor claims it as ambiguous" do
+          config.completed_jobs = :delete
+          calls = lost_twice(:delete, [9], [], first, second)
+
+          expect { client.delete_message("default", 9) }.to raise_error(connection_error, /may have committed/)
+          expect(calls.call).to eq(2)
+          expect(client).not_to have_received(:sleep)
+
+          executor = Pgbus::ActiveJob::Executor.new(client: client, config: config)
+          allow(Pgbus.logger).to receive(:warn)
+          calls = lost_twice(:delete, [9], [], first, second)
+          expect(executor.send(:complete_from, "default", 9)).to eq(:ambiguous)
+          expect(calls.call).to eq(3) # two runs in pgmq-ruby, then the executor's own retry
+        end
+
+        it "does not run a send a third time" do
+          calls = lost_twice(:send, anything, [{ "msg_id" => "1" }], first, second)
+
+          expect { client.send_message("default", { "a" => 1 }) }.to raise_error(connection_error, /may have committed/)
+          expect(calls.call).to eq(2)
+          expect(client).not_to have_received(:sleep)
+        end
+      end
     end
 
     it "counts each id once when a batch names an id twice" do

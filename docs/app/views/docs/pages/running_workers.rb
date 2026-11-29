@@ -383,12 +383,28 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
   def stale_connection_retries
     DocsUI::Section("Stale connection retries", description: "A dead pooled connection is replaced, not reused.") do
       md <<~'MD'
-        A `PGMQ::Errors::ConnectionError` whose message says the pooled
-        connection was dead before it was used (`no connection to the server`,
-        `connection is closed`, a PgBouncer-closed socket and the like) is
-        retried twice, after about 0.1 s and 0.5 s. Errors that may have reached
-        the server (`server closed the connection unexpectedly`) and pool
-        timeouts are never retried.
+        pgbus retries a `PGMQ::Errors::ConnectionError` twice, after about 0.1
+        s and 0.5 s, when nothing the call sent can have reached the server:
+        its message says the pooled connection was dead (`no connection to the
+        server`, `connection is closed`, a PgBouncer-closed socket and the
+        like) and no run of the call failed after sending. Below this retry,
+        pgmq-ruby's `auto_reconnect` (on; pgbus does not turn it off) has
+        already run the call once more on the next pooled connection after any
+        lost-connection error, even one raised after the statement reached the
+        server, so a write whose reply was lost can run twice, as
+        at-least-once delivery allows. pgmq-ruby raises only that second run's
+        error; pgbus also sees the first. A run counts as having sent its
+        statement when it failed with any error but `no connection to the
+        server` or `connection is closed`, which libpq and the pg gem raise
+        before sending: `server closed the connection unexpectedly`, a TLS EOF
+        (`SSL SYSCALL error`, `unexpected eof while reading`), `connection not
+        open`. pgbus does not retry such a call. When pgmq-ruby's last error
+        would read as a dead connection (a refused send or a TLS EOF on the
+        re-run), pgbus raises it marked as a call that may have committed
+        instead; a `server closed the connection unexpectedly` on both runs is
+        raised as it is. A failure in the checkout health check, before the
+        call runs, is retried when its message matches a stale-connection
+        pattern. Pool timeouts are never retried.
 
         The first retry relies on pgmq-ruby's checkout health check, which
         resets a pooled connection that is not healthy: one the server closed,

@@ -38,6 +38,7 @@ module PgmqDoubles
         list_notify_insert_throttles: [],
         convert_archive_partitioned: nil,
         tune_autovacuum: nil,
+        connection: double("PGMQ::Connection"),
         stats: { size: 5, available: 5 },
         close: nil,
         reload: nil

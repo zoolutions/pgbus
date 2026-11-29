@@ -81,5 +81,6 @@ module Pgbus
     def wait_for_notify: (untyped queue_name, ?timeout: untyped) ?{ (*untyped) -> untyped } -> untyped
     def self.load_pgmq_gem!: () -> untyped
     def self.pgmq_install_mutex: () -> untyped
+    def self.stale_connection_message?: (untyped message) -> bool
   end
 end
