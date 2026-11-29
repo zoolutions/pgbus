@@ -1,0 +1,27 @@
+docs/app/views/docs/pages/running_workers.rb
+  s_acd85f2014a13a::t_8f7f3503b3e52b 391-397
+pgbus.gemspec
+  s_acd85f2014a13a::t_4df2d04fa2c9cc 41
+lib/pgbus/client.rb
+  s_acd85f2014a13a::t_ea5b8c5766c156 1871-1878
+README.md
+  s_acd85f2014a13a::t_8f7f3503b3e52b 557
+CHANGELOG.md
+  s_acd85f2014a13a::t_64ef8d25cea1e6 7-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "0183b65ba84dd811340283173aa31029d3560e38",
+  "prompts": {},
+  "sessions": {
+    "s_acd85f2014a13a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "16838ed9-9edf-46ff-ad35-d7e03c94fa1a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
