@@ -1,0 +1,33 @@
+spec/pgbus/client/mid_flight_guard_spec.rb
+  s_acd85f2014a13a::t_f0f91c63e2f949 43-45,50-74
+README.md
+  s_acd85f2014a13a::t_ba03e9082df0d7 557
+lib/pgbus/client.rb
+  s_acd85f2014a13a::t_13dd5a4926b678 1954-1956
+  s_acd85f2014a13a::t_e80f24e1e2cd2e 642,1048-1052,1879-1891,1947-1953
+CHANGELOG.md
+  s_acd85f2014a13a::t_8e6a533031f87b 11
+spec/pgbus/client/native_statements_spec.rb
+  s_acd85f2014a13a::t_6aa06fcd881c0f 637-664,667-669,671-673,675-680,682-683,685-688
+docs/app/views/docs/pages/running_workers.rb
+  s_acd85f2014a13a::t_ba03e9082df0d7 386-403
+lib/pgbus/client/mid_flight_guard.rb
+  s_acd85f2014a13a::t_8d8d91cff60d62 35
+  s_acd85f2014a13a::t_9d79219e24859d 16-23,25-27,32-34,36,56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "4d8323a9d5c402a0aea566afa5f863fe17bf363a",
+  "prompts": {},
+  "sessions": {
+    "s_acd85f2014a13a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "16838ed9-9edf-46ff-ad35-d7e03c94fa1a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
