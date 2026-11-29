@@ -15,6 +15,7 @@ RSpec.describe "Queue metrics chunking (integration)", :integration do
   # table is gone is the broken state under test. Its name is outside
   # pgbus_%, so the suite's per-example purge never walks it.
   let(:ghost) { "zz_ghost_677" }
+  let(:age_keys) { %i[oldest_msg_age_sec newest_msg_age_sec oldest_claimable_age_sec oldest_unread_claimable_age_sec] }
 
   def metrics_of(name) = data_source.queues_with_metrics.find { |q| q[:name] == name }
 
@@ -45,10 +46,18 @@ RSpec.describe "Queue metrics chunking (integration)", :integration do
     client.read_batch("metrics_677", qty: 1, vt: 0)
     client.send_message("metrics_677", { "parked" => true }, delay: 3600)
 
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     batched = metrics_of(queue_name)
     detail = data_source.queue_detail(queue_name)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
-    expect(batched.except(:paused)).to eq(detail)
+    expect(batched.except(:paused, *age_keys)).to eq(detail.except(*age_keys))
+    # Each read measures ages against its own now(): the detail read runs
+    # second, so its ages are the batched ones plus up to the time between.
+    age_keys.each do |key|
+      expect([batched[key], detail[key]]).to all(be_an(Integer)), key.to_s
+      expect(detail[key] - batched[key]).to be_between(0, elapsed.ceil), key.to_s
+    end
     # total_messages is the msg_id sequence, which no purge resets: the eq
     # above pins it against the detail read.
     expect(batched).to include(queue_length: 3, queue_visible_length: 2, parked_length: 1,
