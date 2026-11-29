@@ -81,7 +81,11 @@ RSpec.describe "A connection lost inside a PGMQ transaction (integration)", :int
 
     before { expect(client).to be_shared_connection } # rubocop:disable RSpec/ExpectInHook
 
+    # Shut the client's pool down before ActiveRecord reconnects: the pool
+    # holds ActiveRecord's old raw connection, and connection_pool's
+    # after_fork hook would otherwise finish it again in a later spec's fork.
     after do
+      client.close
       admin.close
       ActiveRecord::Base.connection.reconnect!
     end
