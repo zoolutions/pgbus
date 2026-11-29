@@ -640,7 +640,9 @@ module Pgbus
     # attempt hits a pre-flight stale-connection error — safe because no SQL
     # was sent on the first attempt (the connection was dead before the BEGIN;
     # a run that failed after sending is marked by MidFlightGuard and not
-    # retried).
+    # retried). A connection lost inside the block re-runs the whole block from
+    # BEGIN, never one call of it on its own (MidFlightGuard's nested
+    # checkouts), so it may also run twice that way: keep it safe to run twice.
     def transaction(&block)
       with_stale_connection_retry do
         synchronized { @pgmq.transaction(&block) }

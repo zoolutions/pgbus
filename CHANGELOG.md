@@ -6,6 +6,8 @@
 
 ### Fixed
 
+- **A dead-letter move no longer loses its message when the database connection drops mid-move** (mensfeld/pgmq-ruby#234). A move runs `produce` (dead-letter queue) and `delete` (source) in one PGMQ transaction. pgmq-ruby 0.10.0 gives every call inside a transaction its own `auto_reconnect` recovery: when the connection was lost between the two statements (a failover, a pooler restart, `idle_in_transaction_session_timeout`), the `delete` reset the connection and ran again on the new session, outside the transaction, and committed by itself. The dead-letter copy was rolled back with the lost session, and the move returned normally: the message was in neither queue. The same held for every `Pgbus::Client#transaction` block (the dashboard's dead-letter retry and the executor's transactional paths). A call nested in a transaction now never re-runs on its own, health-checks or resets the connection: the whole transaction runs again from `BEGIN` on a fresh connection, or, when that run fails too, raises `PGMQ::Errors::ConnectionError` with nothing committed; the message stays in its source queue and is redelivered. pgbus does this on the PGMQ connections it builds until a pgmq-ruby release with the fix is adopted.
+
 ### Security
 
 ## [1.2.0] - 2026-11-29

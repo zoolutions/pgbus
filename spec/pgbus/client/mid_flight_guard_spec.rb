@@ -135,6 +135,58 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     expect(calls).to eq(2)
   end
 
+  # pgmq-ruby 0.10.0 gives a checkout nested inside another on the same fiber
+  # (every call inside PGMQ::Client#transaction) the full auto_reconnect
+  # recovery: it resets the transaction's connection and re-runs the call on
+  # the new session, outside the transaction (mensfeld/pgmq-ruby#234).
+  describe "nested checkouts" do
+    it "does not re-run a nested checkout's block by itself" do
+      inner_runs = 0
+
+      expect do
+        pgmq.with_connection { connection.with_connection { (inner_runs += 1) && raise(dropped) } }
+      end.to raise_error(PGMQ::Errors::ConnectionError, /server closed the connection unexpectedly/)
+      expect(inner_runs).to eq(1)
+    end
+
+    it "neither health-checks nor resets the connection of a nested checkout" do
+      allow(raw_conn).to receive(:status).and_return(PG::CONNECTION_OK, PG::CONNECTION_BAD)
+
+      pgmq.with_connection { connection.with_connection { nil } }
+
+      expect(raw_conn).not_to have_received(:reset)
+    end
+
+    it "runs each call of a transaction once per run of the whole transaction" do
+      transaction_runs = 0
+      call_runs = 0
+      allow(raw_conn).to receive(:transaction) do |&block|
+        transaction_runs += 1
+        block.call(raw_conn)
+      rescue PGMQ::Errors::ConnectionError
+        # pg's ROLLBACK, sent on the dead connection
+        raise PG::ConnectionBad, "PQsocket() can't get socket descriptor"
+      end
+
+      expect do
+        pgmq.transaction { |txn| txn.connection.with_connection { (call_runs += 1) && raise(dropped) } }
+      end.to raise_error(PGMQ::Errors::ConnectionError, /\ATransaction failed:/)
+      expect(transaction_runs).to eq(2)
+      expect(call_runs).to eq(transaction_runs)
+    end
+
+    it "still re-runs a checkout another fiber makes while this fiber holds one" do
+      shared = PGMQ::Connection.new(-> { raw_conn }, pool_size: 2, pool_timeout: 1).extend(described_class)
+      inner_runs = 0
+
+      shared.with_connection do
+        Fiber.new { shared.with_connection { (inner_runs += 1) == 1 && raise(dropped) } }.resume
+      end
+
+      expect(inner_runs).to eq(2)
+    end
+  end
+
   it "is not lost? for other errors" do
     expect(described_class.lost?(PGMQ::Errors::ConnectionError.new("no connection to the server"))).to be(false)
     expect(described_class.lost?(RuntimeError.new(described_class::MARKER))).to be(false)

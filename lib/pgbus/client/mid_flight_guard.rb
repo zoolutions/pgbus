@@ -45,6 +45,14 @@ module Pgbus
         pgmq
       end
 
+      # Fiber-local key (Thread#[] is fiber-local, the scope of the pool's own
+      # re-entrant checkout) marking that this fiber holds an outermost
+      # checkout of the connection. Set once, when the guard is installed.
+      def self.extended(connection)
+        super
+        connection.instance_variable_set(:@pgbus_checkout_key, :"pgbus_pgmq_checkout_#{connection.object_id}")
+      end
+
       # include?, not start_with?: PGMQ::Client#transaction re-raises as
       # "Transaction failed: <message>".
       def self.lost?(error)
@@ -52,18 +60,43 @@ module Pgbus
           error.message.include?(MARKER)
       end
 
-      def with_connection
+      # A checkout nested inside this fiber's outermost one (every call inside
+      # PGMQ::Client#transaction) gets the outermost's connection. pgmq-ruby
+      # 0.10.0 gives it the full auto_reconnect recovery: after a lost
+      # connection it resets the connection and re-runs the call on the new
+      # session, outside the transaction, so the re-run and every later call
+      # commit on their own (mensfeld/pgmq-ruby#234: a dead-letter move lost
+      # its message). Here a nested checkout neither health-checks, resets nor
+      # re-runs; its error ends the transaction's block, pg's ROLLBACK on the
+      # dead connection raises a lost-connection PG::Error to the outermost
+      # checkout, and that one re-runs the whole transaction from BEGIN.
+      def with_connection(&)
+        return with_nested_connection(&) if Thread.current[@pgbus_checkout_key]
+
         mid_flight = nil
         super do |conn|
+          Thread.current[@pgbus_checkout_key] = true
           yield conn
         rescue PG::Error => e
           mid_flight ||= e unless SEND_REFUSED.match?(e.message)
           raise
+        ensure
+          Thread.current[@pgbus_checkout_key] = nil
         end
       rescue PGMQ::Errors::ConnectionError => e
         raise unless mid_flight && Client.stale_connection_message?(e.message)
 
         raise PGMQ::Errors::ConnectionError, "#{MARKER} (#{mid_flight.message.strip}); re-run: #{e.message}"
+      end
+
+      private
+
+      # The pool's checkout is re-entrant per fiber, so this is the outermost
+      # checkout's connection. A PG::Error is wrapped as pgmq-ruby wraps it.
+      def with_nested_connection(&)
+        pool.with(&)
+      rescue PG::Error => e
+        raise PGMQ::Errors::ConnectionError, "Database connection error: #{e.message}"
       end
     end
   end
