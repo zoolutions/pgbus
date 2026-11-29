@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **pgmq-ruby 0.10.0 (was 0.9.0); the gemspec now requires `~> 0.10.0`** (#692). No pgbus behaviour changes: 0.10.0 changes pgmq-ruby's documentation, its CI (PostgreSQL 14 dropped; pgbus's integration suite runs on 17 and 18) and one line of its contract errors that builds the same keys, with the same runtime dependencies and Ruby floor. Its documentation now says what `with_connection` already did in 0.9.0: with `auto_reconnect` (on; pgbus does not turn it off), a lost-connection error runs the whole block once more on the next pooled connection, also after it sent SQL. The README and the docs site's Running workers page now say so under "Stale connection retries": `server closed the connection unexpectedly` is never retried by pgbus, but pgmq-ruby has already run the call twice by then, so an enqueue whose reply was lost can be stored twice, as at-least-once delivery allows.
+
 ### Fixed
 
 - **A request served in a non-main Ractor passes `Signals::Middleware`** (refs #698). The middleware, installed whenever streams are enabled, read `Pgbus::Signals.@started_pid` on every request, and a non-main Ractor cannot read it: every request served there raised `Ractor::IsolationError`, with or without process signals. Off the main Ractor, `Signals.start_listening!` now reads none of that state. The first request each non-main Ractor serves in a process runs it on the main Ractor through `ActiveSupport::Ractors.on_main` (Rails 8.2). Without `on_main` it does nothing there, so a process that serves every request in a non-main Ractor starts its streamer (and its first `on_gap`) only once an SSE connection, or code on the main Ractor, starts it. The Ractor canary covers a request through the middleware.

@@ -1868,7 +1868,14 @@ module Pgbus
     # Only pre-checkout / pre-flight errors belong here. Mid-flight errors
     # like "server closed the connection" or "connection to server was lost"
     # are excluded because PG may have already committed the INSERT before
-    # the socket died, and retrying would duplicate the message.
+    # the socket died, and retrying would duplicate the message. That keeps
+    # pgbus's own retry from adding a duplicate; it does not stop the one
+    # below it: pgmq-ruby's auto_reconnect (left on) runs the
+    # with_connection block once more after any lost-connection error,
+    # these included, also when the statement already reached the server
+    # (documented since pgmq-ruby 0.10.0). An enqueue whose reply was lost
+    # can be stored twice, as at-least-once delivery allows; run_native
+    # guards archive and delete against that re-run.
     #
     # See mensfeld/pgmq-ruby#94.
     STALE_CONNECTION_PATTERNS = [

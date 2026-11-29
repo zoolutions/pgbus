@@ -388,7 +388,13 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
         `connection is closed`, a PgBouncer-closed socket and the like) is
         retried twice, after about 0.1 s and 0.5 s. Errors that may have reached
         the server (`server closed the connection unexpectedly`) and pool
-        timeouts are never retried.
+        timeouts are never retried by pgbus. Beneath this retry, pgmq-ruby's
+        `auto_reconnect` (on; pgbus does not turn it off) runs each call once
+        more on the next pooled connection after any lost-connection error,
+        that one included, even when the statement had already reached the
+        server; pgbus sees the error only when that second run fails too. So
+        an enqueue whose reply was lost can be stored twice, as at-least-once
+        delivery allows.
 
         The first retry relies on pgmq-ruby's checkout health check, which
         resets a pooled connection that is not healthy: one the server closed,
