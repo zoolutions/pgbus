@@ -13,15 +13,26 @@ module Pgbus
     # ran the call a third time: a send stored again, a delete or archive
     # reported the message already gone (issue #692 review).
     #
-    # The guard remembers the first block error that is not a stale pattern
-    # and, when the error raised at the end is one, raises it again marked
-    # with MARKER, which stale_connection_error? never retries. It is still a
+    # STALE_CONNECTION_PATTERNS is the retry policy, not proof that nothing
+    # was sent: its TLS EOF wordings ("SSL SYSCALL error", "unexpected eof",
+    # "SSL connection has been closed") and "connection not open" are raised
+    # on libpq's read side, after a send. So the guard remembers any error a
+    # run of the block raised unless its wording is one libpq or pg raise
+    # before sending (SEND_REFUSED). When the error raised at the end matches
+    # a stale pattern, it is raised again marked with MARKER, which
+    # stale_connection_error? never retries. It is still a
     # PGMQ::Errors::ConnectionError, so the executor's own completion retry
-    # rescues it and reads a gone message as :ambiguous. State lives in the
-    # call's locals only.
+    # rescues it and reads a gone message as :ambiguous. An error from the
+    # checkout health check (verify_connection!) never passes through the
+    # block, so it stays retryable. State lives in the call's locals only.
     module MidFlightGuard
       MARKER = "Database connection lost while a statement ran, then again on pgmq-ruby's re-run: " \
                "the first run may have committed"
+
+      # Raised before anything is sent: "no connection to the server" by
+      # libpq's PQsendQueryStart (the connection's status is not OK), and
+      # "connection is closed" by the pg gem on a finished connection.
+      SEND_REFUSED = /no connection to the server|connection is closed/i
 
       # Hooked on the Connection, not the Client: PGMQ::Client#transaction
       # checks out through @connection.with_connection directly.
@@ -42,7 +53,7 @@ module Pgbus
         super do |conn|
           yield conn
         rescue PG::Error => e
-          mid_flight ||= e unless Client.stale_connection_message?(e.message)
+          mid_flight ||= e unless SEND_REFUSED.match?(e.message)
           raise
         end
       rescue PGMQ::Errors::ConnectionError => e

@@ -639,7 +639,7 @@ module Pgbus
     # Open a PGMQ transaction. The caller block may run twice if the first
     # attempt hits a pre-flight stale-connection error — safe because no SQL
     # was sent on the first attempt (the connection was dead before the BEGIN;
-    # a first run lost mid-statement is marked by MidFlightGuard and not
+    # a run that failed after sending is marked by MidFlightGuard and not
     # retried).
     def transaction(&block)
       with_stale_connection_retry do
@@ -1045,9 +1045,11 @@ module Pgbus
     # the shared-AR path serializes every PGMQ call, so holding it across a
     # blocking wait stalled the whole client (issue #527). The shared-AR path
     # therefore needs worker_notify_database_url (or a base database_url).
-    # A connection found dead before it was used (STALE_CONNECTION_PATTERNS)
-    # is replaced and the wait starts again, as with_stale_connection_retry
-    # did for the pooled wait; a connection lost mid-wait is not retried.
+    # A connection whose error matches STALE_CONNECTION_PATTERNS is replaced
+    # and the wait starts again, as with_stale_connection_retry did for the
+    # pooled wait. That includes a TLS EOF raised while waiting, which is safe
+    # to retry: a LISTEN and a wait commit nothing. "server closed the
+    # connection" mid-wait is not retried.
     def wait_for_notify(queue_name, timeout: nil, &)
       channel = "pgmq.q_#{config.queue_name(queue_name)}.INSERT"
       attempts = 0
@@ -1874,17 +1876,19 @@ module Pgbus
     # pooler (PgBouncer server_idle_timeout / client_idle_timeout), an admin
     # disconnect, or a TCP RST while the slot was idle.
     #
-    # Only pre-checkout / pre-flight errors belong here. Mid-flight errors
-    # like "server closed the connection" or "connection to server was lost"
-    # are excluded because PG may have already committed the INSERT before
-    # the socket died, and retrying would duplicate the message. pgmq-ruby's
-    # auto_reconnect (left on) still runs the with_connection block once more
-    # after any lost-connection error, these included (documented since
-    # pgmq-ruby 0.10.0), so a write whose reply was lost can run twice, as
-    # at-least-once delivery allows; run_native's rows check catches it for a
-    # native archive or delete. pgmq-ruby raises only that re-run's error,
-    # which can be one of these patterns: MidFlightGuard marks it when the
-    # first run was lost mid-statement, and stale_connection_error? skips it.
+    # This is the retry policy, not proof that nothing was sent: the TLS EOF
+    # wordings, "connection has been closed" (TLS) and "connection not open"
+    # are raised on libpq's read side too, after a send. "server closed the
+    # connection" and "connection to server was lost" are left out because
+    # PG may have already committed the INSERT before the socket died, and
+    # retrying would duplicate the message. pgmq-ruby's auto_reconnect (left
+    # on) still runs the with_connection block once more after any
+    # lost-connection error (documented since pgmq-ruby 0.10.0), so a write
+    # whose reply was lost can run twice, as at-least-once delivery allows;
+    # run_native's rows check catches it for a native archive or delete.
+    # pgmq-ruby raises only that re-run's error: MidFlightGuard marks it when
+    # any run failed with an error raised after a send, whatever its wording,
+    # and stale_connection_error? skips a marked error.
     #
     # See mensfeld/pgmq-ruby#94.
     STALE_CONNECTION_PATTERNS = [
@@ -1940,14 +1944,16 @@ module Pgbus
     # attempt gives that window time to clear. Other connection errors (pool
     # timeout, misconfiguration, truly unreachable DB) propagate immediately.
     #
-    # Wraps every @pgmq.* call site. Pattern matching is intentionally narrow
-    # (pre-flight / idle-socket signals only), so retry is safe even for
-    # non-idempotent ops like delete/archive — a matched error means the
-    # connection was dead *before* pgmq-ruby tried to use it, so no SQL was
-    # ever sent. Mid-flight errors like "server closed the connection" are
-    # excluded from the pattern list for this reason, and a stale error from
-    # pgmq-ruby's re-run of a call lost mid-statement is marked by
-    # MidFlightGuard and excluded too.
+    # Wraps every @pgmq.* call site. What makes the retry safe even for
+    # non-idempotent ops like delete/archive is MidFlightGuard, not the
+    # patterns alone: an error reaches this retry unmarked only when every run
+    # of the call failed with a wording raised before sending ("no connection
+    # to the server", "connection is closed"), or the checkout health check
+    # failed before the call ran. "server closed the connection" is left out
+    # of the patterns for the same reason. The retry re-runs the whole
+    # yielded block, which can hold several calls: those that completed
+    # before the failing one run again, so they are setup or reads that are
+    # safe to repeat (ensure_queue, notify_throttle_for).
 
     # Seconds by which the outer bounds (client-side tcp_user_timeout and the
     # Ruby Timeout last resort) exceed the server-side statement_timeout. Sizing

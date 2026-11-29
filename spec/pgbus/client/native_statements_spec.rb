@@ -634,46 +634,58 @@ RSpec.describe Pgbus::Client::NativeStatements do
       expect(described_class.completion_lost?(PGMQ::Errors::ConnectionError.new("boom"))).to be(false)
     end
 
-    # pgmq-ruby raises only its re-run's error. A first run lost mid-statement
-    # (it may have committed) followed by a stale socket used to read as a
-    # stale error, and with_stale_connection_retry ran the call a third time
-    # (issue #692 review).
-    context "when the first run was lost mid-statement and pgmq-ruby's re-run met a stale socket" do
-      def lost_then_stale(operation, args, rows)
-        calls = 0
-        allow(raw_conn).to receive(:exec_prepared).with(statements[operation].name, args) do
-          calls += 1
-          raise dropped if calls == 1 # committed, reply lost
-          raise PG::UnableToSend, "no connection to the server" if calls == 2
+    # pgmq-ruby raises only its re-run's error. A run that failed after its
+    # statement may have reached the server (it may have committed), with a
+    # re-run error that matched a stale-connection pattern, used to read as a
+    # stale connection, and with_stale_connection_retry ran the call a third
+    # time (issue #692 review). TLS EOF wordings are in that pattern list and
+    # are raised on the read side, after the send.
+    {
+      "server closed, then a stale socket" =>
+        ["server closed the connection unexpectedly", "no connection to the server"],
+      "a TLS SYSCALL EOF, then a stale socket" =>
+        ["PQconsumeInput() SSL SYSCALL error: EOF detected", "no connection to the server"],
+      "a TLS EOF on both runs" =>
+        ["PQconsumeInput() SSL error: unexpected eof while reading",
+         "PQconsumeInput() SSL error: unexpected eof while reading"],
+      "a refused send, then a TLS EOF on the re-run" =>
+        ["no connection to the server", "PQconsumeInput() SSL SYSCALL error: EOF detected"]
+    }.each do |sequence, (first, second)|
+      context "with #{sequence}" do
+        def lost_twice(operation, args, rows, first, second)
+          calls = 0
+          allow(raw_conn).to receive(:exec_prepared).with(statements[operation].name, args) do
+            calls += 1
+            raise PG::ConnectionBad, first if calls == 1
+            raise PG::ConnectionBad, second if calls == 2
 
-          pg_result(rows)
+            pg_result(rows)
+          end
+          -> { calls }
         end
-        -> { calls }
-      end
 
-      it "does not re-run a delete, and the executor claims it as ambiguous" do
-        config.completed_jobs = :delete
-        calls = lost_then_stale(:delete, [9], [])
+        it "does not re-run a delete, and the executor claims it as ambiguous" do
+          config.completed_jobs = :delete
+          calls = lost_twice(:delete, [9], [], first, second)
 
-        expect { client.delete_message("default", 9) }
-          .to raise_error(connection_error, /may have committed.*server closed the connection/)
-        expect(calls.call).to eq(2)
-        expect(client).not_to have_received(:sleep)
+          expect { client.delete_message("default", 9) }.to raise_error(connection_error, /may have committed/)
+          expect(calls.call).to eq(2)
+          expect(client).not_to have_received(:sleep)
 
-        executor = Pgbus::ActiveJob::Executor.new(client: client, config: config)
-        allow(Pgbus.logger).to receive(:warn)
-        calls = lost_then_stale(:delete, [9], [])
-        expect(executor.send(:complete_from, "default", 9)).to eq(:ambiguous)
-        expect(calls.call).to eq(3) # two runs in pgmq-ruby, then the executor's own retry
-      end
+          executor = Pgbus::ActiveJob::Executor.new(client: client, config: config)
+          allow(Pgbus.logger).to receive(:warn)
+          calls = lost_twice(:delete, [9], [], first, second)
+          expect(executor.send(:complete_from, "default", 9)).to eq(:ambiguous)
+          expect(calls.call).to eq(3) # two runs in pgmq-ruby, then the executor's own retry
+        end
 
-      it "does not run a send a third time" do
-        calls = lost_then_stale(:send, anything, [{ "msg_id" => "1" }])
+        it "does not run a send a third time" do
+          calls = lost_twice(:send, anything, [{ "msg_id" => "1" }], first, second)
 
-        expect { client.send_message("default", { "a" => 1 }) }
-          .to raise_error(connection_error, /may have committed/)
-        expect(calls.call).to eq(2)
-        expect(client).not_to have_received(:sleep)
+          expect { client.send_message("default", { "a" => 1 }) }.to raise_error(connection_error, /may have committed/)
+          expect(calls.call).to eq(2)
+          expect(client).not_to have_received(:sleep)
+        end
       end
     end
 

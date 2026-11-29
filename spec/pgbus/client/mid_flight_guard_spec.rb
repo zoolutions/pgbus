@@ -40,10 +40,38 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     }
   end
 
-  it "leaves a stale error after a stale first run unmarked, so pgbus may retry it" do
-    expect { run_with(stale, stale) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+  it "leaves two refused sends unmarked: nothing was sent, so pgbus may retry it" do
+    closed = PG::ConnectionBad.new("connection is closed")
+    expect { run_with(stale, closed) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
       expect(described_class.lost?(e)).to be(false)
     }
+  end
+
+  # The TLS EOF wordings are stale-connection patterns, but libpq raises them
+  # reading the reply, after the send.
+  it "marks a TLS EOF on both runs" do
+    eof = PG::ConnectionBad.new("PQconsumeInput() SSL SYSCALL error: EOF detected")
+    expect { run_with(eof, eof) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(true)
+    }
+  end
+
+  it "marks a refused send followed by a TLS EOF on the re-run" do
+    eof = PG::ConnectionBad.new("PQconsumeInput() SSL error: unexpected eof while reading")
+    expect { run_with(stale, eof) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(true)
+    }
+  end
+
+  it "leaves a TLS failure in the checkout health check unmarked: it never ran the block" do
+    allow(raw_conn).to receive(:status).and_return(PG::CONNECTION_BAD)
+    allow(raw_conn).to receive(:reset).and_raise(PG::ConnectionBad, "SSL SYSCALL error: EOF detected")
+    ran = false
+
+    expect { pgmq.with_connection { ran = true } }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(false)
+    }
+    expect(ran).to be(false)
   end
 
   it "leaves a mid-statement error unmarked: pgbus never retries it anyway" do
