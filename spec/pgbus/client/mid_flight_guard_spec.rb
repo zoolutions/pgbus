@@ -63,6 +63,15 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     }
   end
 
+  # In pipeline mode libpq appends to a queued command's error text, so a
+  # refused-send wording after a read-side one does not prove nothing was sent.
+  it "marks a read-side error whose text has a refused-send wording appended" do
+    appended = PG::ConnectionBad.new("SSL SYSCALL error: EOF detected\nno connection to the server")
+    expect { run_with(appended, stale) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(true)
+    }
+  end
+
   it "leaves a TLS failure in the checkout health check unmarked: it never ran the block" do
     allow(raw_conn).to receive(:status).and_return(PG::CONNECTION_BAD)
     allow(raw_conn).to receive(:reset).and_raise(PG::ConnectionBad, "SSL SYSCALL error: EOF detected")

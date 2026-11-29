@@ -69,9 +69,9 @@ module Pgbus
       attr_reader :pgmq_install_mutex
     end
 
-    # Whether an error message says the connection was dead before it was
-    # used (STALE_CONNECTION_PATTERNS). Shared by stale_connection_error? and
-    # MidFlightGuard.
+    # Whether an error message matches STALE_CONNECTION_PATTERNS, the retry
+    # policy (not proof that nothing was sent; see MidFlightGuard). Shared by
+    # stale_connection_error? and MidFlightGuard.
     def self.stale_connection_message?(message)
       STALE_CONNECTION_PATTERN.match?(message.to_s)
     end
@@ -2396,8 +2396,8 @@ module Pgbus
       # A completion whose re-run came back short may have committed: never
       # re-run it again (NativeStatements#run_native).
       return false if NativeStatements.completion_lost?(error)
-      # A first run lost mid-statement, then a stale socket on pgmq-ruby's
-      # re-run: the first may have committed (MidFlightGuard).
+      # A run of the call failed after sending: it may have committed
+      # (MidFlightGuard).
       return false if MidFlightGuard.lost?(error)
 
       # Substring match against any stale-connection pattern. Deliberately a

@@ -400,7 +400,8 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
         (`SSL SYSCALL error`, `unexpected eof while reading`), `connection not
         open`. Such a call raises an error saying it may have committed, and
         pgbus does not retry it. A failure in the checkout health check,
-        before the call runs, is retried. Pool timeouts are never retried.
+        before the call runs, is retried when its message matches one of those
+        patterns. Pool timeouts are never retried.
 
         The first retry relies on pgmq-ruby's checkout health check, which
         resets a pooled connection that is not healthy: one the server closed,

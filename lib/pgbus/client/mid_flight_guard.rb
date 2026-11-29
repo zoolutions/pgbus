@@ -26,13 +26,16 @@ module Pgbus
     # checkout health check (verify_connection!) never passes through the
     # block, so it stays retryable. State lives in the call's locals only.
     module MidFlightGuard
-      MARKER = "Database connection lost while a statement ran, then again on pgmq-ruby's re-run: " \
-               "the first run may have committed"
+      MARKER = "Database connection lost after a statement was sent, and pgmq-ruby's re-run failed too: " \
+               "the call may have committed"
 
       # Raised before anything is sent: "no connection to the server" by
       # libpq's PQsendQueryStart (the connection's status is not OK), and
       # "connection is closed" by the pg gem on a finished connection.
-      SEND_REFUSED = /no connection to the server|connection is closed/i
+      # Anchored: in pipeline mode libpq keeps a queued command's error text
+      # and appends to it, so only a message that starts with one of these
+      # counts as refused.
+      SEND_REFUSED = /\A(?:no connection to the server|connection is closed)/i
 
       # Hooked on the Connection, not the Client: PGMQ::Client#transaction
       # checks out through @connection.with_connection directly.
