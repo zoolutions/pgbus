@@ -1,0 +1,28 @@
+lib/pgbus/client.rb
+  s_acd85f2014a13a::t_6e1e1605f0bf47 1051-1053
+README.md
+  s_acd85f2014a13a::t_4273838316dc71 557
+CHANGELOG.md
+  s_acd85f2014a13a::t_6e1e1605f0bf47 11
+spec/pgbus/client/mid_flight_guard_spec.rb
+  s_acd85f2014a13a::t_3b3aec586c1483 25-29,32-33,38,46,54,80,88,98,117
+docs/app/views/docs/pages/running_workers.rb
+  s_acd85f2014a13a::t_4273838316dc71 402-407
+  s_acd85f2014a13a::t_6e1e1605f0bf47 401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "7d398c9670963f1d47c8fb0798eb21cdb78db1c4",
+  "prompts": {},
+  "sessions": {
+    "s_acd85f2014a13a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "16838ed9-9edf-46ff-ad35-d7e03c94fa1a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
