@@ -22,16 +22,20 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
   # The pg gem prefixes libpq's text with the function that refused the send.
   let(:stale) { PG::UnableToSend.new("PQsendQueryParams no connection to the server\n") }
 
+  # One entry per run of the block, so each example can assert pgmq-ruby
+  # really re-ran it: a single run raising the final error would be marked
+  # the same way.
+  let(:runs) { [] }
+
   def run_with(*outcomes)
-    calls = 0
     result = pgmq.with_connection do |_conn|
-      outcome = outcomes.fetch(calls)
-      calls += 1
+      outcome = outcomes.fetch(runs.size)
+      runs << outcome
       raise outcome if outcome.is_a?(Exception)
 
       outcome
     end
-    [result, calls]
+    [result, runs.size]
   end
 
   it "marks a stale re-run whose first run was lost mid-statement" do
@@ -39,6 +43,7 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
       expect(described_class.lost?(e)).to be(true)
       expect(e.message).to include("server closed the connection unexpectedly", "no connection to the server")
     }
+    expect(runs.size).to eq(2)
   end
 
   it "leaves two refused sends unmarked: nothing was sent, so pgbus may retry it" do
@@ -46,6 +51,7 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     expect { run_with(stale, closed) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
       expect(described_class.lost?(e)).to be(false)
     }
+    expect(runs.size).to eq(2)
   end
 
   # Every wording pg raises for a refused send: libpq's text after the
@@ -71,6 +77,7 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     expect { run_with(eof, eof) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
       expect(described_class.lost?(e)).to be(true)
     }
+    expect(runs.size).to eq(2)
   end
 
   it "marks a refused send followed by a TLS EOF on the re-run" do
@@ -78,6 +85,7 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     expect { run_with(stale, eof) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
       expect(described_class.lost?(e)).to be(true)
     }
+    expect(runs.size).to eq(2)
   end
 
   # In pipeline mode libpq appends to a queued command's error text, so a
@@ -87,6 +95,7 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     expect { run_with(appended, stale) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
       expect(described_class.lost?(e)).to be(true)
     }
+    expect(runs.size).to eq(2)
   end
 
   it "leaves a TLS failure in the checkout health check unmarked: it never ran the block" do
@@ -105,6 +114,7 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
       expect(described_class.lost?(e)).to be(false)
       expect(e.message).to include("server closed the connection")
     }
+    expect(runs.size).to eq(2)
   end
 
   it "returns a re-run that succeeds after a mid-statement loss" do

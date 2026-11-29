@@ -1048,7 +1048,9 @@ module Pgbus
     # A connection whose error matches STALE_CONNECTION_PATTERNS is replaced
     # and the wait starts again, as with_stale_connection_retry did for the
     # pooled wait. That includes a TLS EOF raised while waiting, which is safe
-    # to retry: a LISTEN and a wait commit nothing. "server closed the
+    # to retry: a LISTEN and a wait commit nothing. A NOTIFY sent while the
+    # connection is replaced is not replayed, so a caller must still poll or
+    # re-check the queue rather than rely on the wake. "server closed the
     # connection" mid-wait is not retried.
     def wait_for_notify(queue_name, timeout: nil, &)
       channel = "pgmq.q_#{config.queue_name(queue_name)}.INSERT"

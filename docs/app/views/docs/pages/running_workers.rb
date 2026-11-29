@@ -398,10 +398,13 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
         server` or `connection is closed`, which libpq and the pg gem raise
         before sending: `server closed the connection unexpectedly`, a TLS EOF
         (`SSL SYSCALL error`, `unexpected eof while reading`), `connection not
-        open`. Such a call raises an error saying it may have committed, and
-        pgbus does not retry it. A failure in the checkout health check,
-        before the call runs, is retried when its message matches a
-        stale-connection pattern. Pool timeouts are never retried.
+        open`. pgbus does not retry such a call. When pgmq-ruby's last error
+        would read as a dead connection (a refused send or a TLS EOF on the
+        re-run), pgbus raises it marked as a call that may have committed
+        instead; a `server closed the connection unexpectedly` on both runs is
+        raised as it is. A failure in the checkout health check, before the
+        call runs, is retried when its message matches a stale-connection
+        pattern. Pool timeouts are never retried.
 
         The first retry relies on pgmq-ruby's checkout health check, which
         resets a pooled connection that is not healthy: one the server closed,
