@@ -24,7 +24,9 @@ module Pgbus
     # PGMQ::Errors::ConnectionError, so the executor's own completion retry
     # rescues it and reads a gone message as :ambiguous. An error from the
     # checkout health check (verify_connection!) never passes through the
-    # block, so it stays retryable. State lives in the call's locals only.
+    # block, so it stays retryable. The marking state lives in the call's
+    # locals; the only other state is the fiber-local nested-checkout flag
+    # (with_connection, below).
     module MidFlightGuard
       MARKER = "Database connection lost after a statement was sent, and pgmq-ruby's re-run failed too: " \
                "the call may have committed"
@@ -37,6 +39,10 @@ module Pgbus
       # pipeline mode libpq keeps a queued command's error text and appends
       # to it, so other text around them does not prove nothing was sent.
       SEND_REFUSED = /\A(?:PQ\w+(?:\(\))? )?(?:no connection to the server|connection is closed)\s*\z/i
+
+      # Frozen once, so the hot path allocates no option hash per call.
+      DEFER_INTERRUPTS = { Exception => :never }.freeze
+      ALLOW_INTERRUPTS = { Exception => :immediate }.freeze
 
       # Hooked on the Connection, not the Client: PGMQ::Client#transaction
       # checks out through @connection.with_connection directly.
@@ -75,13 +81,18 @@ module Pgbus
 
         mid_flight = nil
         super do |conn|
-          Thread.current[@pgbus_checkout_key] = true
-          yield conn
+          # Set and cleared with async interrupts (Timeout, Thread#raise)
+          # deferred, as connection_pool guards its own fiber-local keys: a
+          # flag left set would make every later call on this fiber nested.
+          Thread.handle_interrupt(DEFER_INTERRUPTS) do
+            Thread.current[@pgbus_checkout_key] = true
+            Thread.handle_interrupt(ALLOW_INTERRUPTS) { yield conn }
+          ensure
+            Thread.current[@pgbus_checkout_key] = nil
+          end
         rescue PG::Error => e
           mid_flight ||= e unless SEND_REFUSED.match?(e.message)
           raise
-        ensure
-          Thread.current[@pgbus_checkout_key] = nil
         end
       rescue PGMQ::Errors::ConnectionError => e
         raise unless mid_flight && Client.stale_connection_message?(e.message)

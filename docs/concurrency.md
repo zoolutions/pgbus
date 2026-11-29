@@ -75,7 +75,11 @@ state that belongs to one unit of work:
   (`Batch`);
 - the uniqueness key an enqueue acquired (`ActiveJob::Adapter`);
 - the per-request watermark cache (`Streams::WatermarkCacheMiddleware`);
-- a block-form `Pgbus::Testing.fake! { }`.
+- a block-form `Pgbus::Testing.fake! { }`;
+- whether this fiber holds a checkout of a PGMQ connection, so a call nested
+  in it (every call inside a PGMQ transaction) reuses that connection without
+  pgmq-ruby's reconnect re-run (`Client::MidFlightGuard`; set and cleared with
+  async interrupts deferred).
 
 **The hop rule**: these values are visible only in the fiber (and thread) that
 set them. Hop to another fiber or thread between setting and reading, for

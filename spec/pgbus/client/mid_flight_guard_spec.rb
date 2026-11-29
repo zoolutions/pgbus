@@ -175,15 +175,35 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
       expect(call_runs).to eq(transaction_runs)
     end
 
-    it "still re-runs a checkout another fiber makes while this fiber holds one" do
-      shared = PGMQ::Connection.new(-> { raw_conn }, pool_size: 2, pool_timeout: 1).extend(described_class)
-      inner_runs = 0
+    { "fiber" => ->(&blk) { Fiber.new(&blk).resume }, "thread" => ->(&blk) { Thread.new(&blk).join } }.each do |kind, hop| # rubocop:disable ThreadSafety/NewThread -- joined at once
+      it "still re-runs a checkout another #{kind} makes while this one holds one, and not this one's block" do
+        shared = PGMQ::Connection.new(-> { raw_conn }, pool_size: 2, pool_timeout: 1).extend(described_class)
+        inner_runs = 0
+        outer_runs = 0
 
-      shared.with_connection do
-        Fiber.new { shared.with_connection { (inner_runs += 1) == 1 && raise(dropped) } }.resume
+        shared.with_connection do
+          outer_runs += 1
+          hop.call { shared.with_connection { (inner_runs += 1) == 1 && raise(dropped) } }
+        end
+
+        expect(inner_runs).to eq(2)
+        expect(outer_runs).to eq(1)
       end
+    end
 
-      expect(inner_runs).to eq(2)
+    it "clears the nested-checkout flag when an interrupt ends the block" do
+      key = pgmq.connection.instance_variable_get(:@pgbus_checkout_key)
+      interrupted = Class.new(StandardError)
+      caller_thread = Thread.current
+
+      expect do
+        pgmq.with_connection do
+          expect(Thread.current[key]).to be(true)
+          caller_thread.raise(interrupted) # an async interrupt, as Timeout delivers it
+          sleep 1
+        end
+      end.to raise_error(interrupted)
+      expect(Thread.current[key]).to be_nil
     end
   end
 

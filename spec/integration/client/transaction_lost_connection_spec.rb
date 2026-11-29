@@ -64,4 +64,65 @@ RSpec.describe "A connection lost inside a PGMQ transaction (integration)", :int
     expect(stored(dlq_table)).to eq(1)
     expect(produces.call).to eq(2)
   end
+
+  # The shared path: a Proc handing out ActiveRecord's raw connection (pool
+  # size 1, serialized by the client's mutex). pgmq-ruby never resets a
+  # callable's connection after a failure; its health check resets it on the
+  # re-run. The backend is killed from a separate admin connection, because it
+  # is ActiveRecord's own.
+  context "with ActiveRecord's raw connection shared through a Proc" do
+    let(:admin) { PG.connect(ENV.fetch("PGBUS_DATABASE_URL")) }
+    let(:client) do
+      config = Pgbus.configuration.dup
+      config.database_url = nil
+      config.connection_params = -> { ActiveRecord::Base.connection.raw_connection }
+      Pgbus::Client.new(config)
+    end
+
+    after do
+      admin.close
+      ActiveRecord::Base.connection.reconnect!
+    end
+
+    def stored(queue_name)
+      admin.exec("SELECT count(*) FROM pgmq.q_#{queue_name}").getvalue(0, 0).to_i
+    end
+
+    def lose_connection_after_produce(on_runs:)
+      produces = 0
+      allow(pgmq).to receive(:produce).and_wrap_original do |original, *args, **kwargs|
+        result = original.call(*args, **kwargs)
+        produces += 1
+        if on_runs.include?(produces)
+          pid = pgmq.connection.with_connection(&:backend_pid)
+          admin.exec_params("SELECT pg_terminate_backend($1, 5000)", [pid])
+        end
+        result
+      end
+      -> { produces }
+    end
+
+    it "moves the message once when only the first run loses the connection" do
+      client.send_message(queue, { "job_class" => "FailingJob" })
+      message = client.read_batch(queue, qty: 1, vt: 0).first
+      produces = lose_connection_after_produce(on_runs: [1])
+
+      client.move_to_dead_letter(queue, message)
+
+      expect(stored(source_table)).to eq(0)
+      expect(stored(dlq_table)).to eq(1)
+      expect(produces.call).to eq(2)
+    end
+
+    it "leaves the message in the source queue when every run of the move loses the connection" do
+      client.send_message(queue, { "job_class" => "FailingJob" })
+      message = client.read_batch(queue, qty: 1, vt: 0).first
+      lose_connection_after_produce(on_runs: [1, 2, 3, 4, 5, 6])
+
+      expect { client.move_to_dead_letter(queue, message) }.to raise_error(PGMQ::Errors::ConnectionError)
+
+      expect(stored(source_table)).to eq(1)
+      expect(stored(dlq_table)).to eq(0)
+    end
+  end
 end
