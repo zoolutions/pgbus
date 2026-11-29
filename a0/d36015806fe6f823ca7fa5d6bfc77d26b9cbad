@@ -1,0 +1,20 @@
+spec/integration/queue_metrics_chunking_spec.rb
+  s_91d358b94bcf21::t_6c0f31e41138f8 49,52,54-60
+  s_91d358b94bcf21::t_7aa9fc3b10e2dc 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "a0d36015806fe6f823ca7fa5d6bfc77d26b9cbad",
+  "prompts": {},
+  "sessions": {
+    "s_91d358b94bcf21": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6f69638f-e411-4204-9d29-17328d17ece5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
