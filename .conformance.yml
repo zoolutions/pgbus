@@ -113,7 +113,7 @@ main_only:
       guards the once-per-process eager start of the streamer for process signals (issue #674); taken by request threads on the main Ractor
   - name: Pgbus::Signals.@started_pid
     reason: >-
-      the pid whose streamer started for process signals (issue #674), read lock-free by request threads and set by the starter thread on the main Ractor
+      the pid whose streamer started for process signals (issue #674), read lock-free by request threads and set by the starter thread on the main Ractor; Signals.start_listening! returns before reading it on any other Ractor (spec/pgbus/ractor_canary_spec.rb)
   - name: Pgbus::StreamQueue.@deferred
     reason: >-
       per open transaction, the stream names whose registry insert already waits for its commit (issue #695), a weak map keyed by the transaction; read and written under @deferred_lock by broadcast threads on the main Ractor

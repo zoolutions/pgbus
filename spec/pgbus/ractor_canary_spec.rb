@@ -21,7 +21,8 @@ RSpec.describe "pgbus inside a non-main Ractor" do # rubocop:disable RSpec/Descr
     [Pgbus::Streams::Stream, Pgbus::Streams::Key, Pgbus::Streams::Cursor, Pgbus::Streams::Envelope,
      Pgbus::Configuration, Pgbus::Shareable, Pgbus::StatBuffer, Pgbus::Serializer, Pgbus::Event,
      Pgbus::Web::Streamer::Listener, Pgbus::Web::Streamer::StreamEventDispatcher,
-     Pgbus::Client::ReadAfter, Pgbus::QueueNameValidator, Pgbus::Configuration::Snapshot]
+     Pgbus::Client::ReadAfter, Pgbus::QueueNameValidator, Pgbus::Configuration::Snapshot, Pgbus::Signals,
+     Pgbus::Signals::Middleware]
   end
 
   describe "stream names" do
@@ -106,6 +107,17 @@ RSpec.describe "pgbus inside a non-main Ractor" do # rubocop:disable RSpec/Descr
   # non-main Ractor cannot read Pgbus.configuration (the logger, the app's
   # callables), so there it reads Pgbus.configuration_snapshot: the plain-data
   # settings the last Pgbus.finalize! or Pgbus.configure published.
+  # Every request passes Signals::Middleware (installed with streams on). Its
+  # eager streamer start is main-Ractor process state: a request served in a
+  # non-main Ractor must pass through without reading it.
+  describe "a request through Signals::Middleware" do
+    let(:subject_call) do
+      -> { Pgbus::Signals::Middleware.new(->(_env) { [200, {}, ["ok"]] }).call({}) }
+    end
+
+    it_behaves_like "runs inside a non-main Ractor"
+  end
+
   describe "full stream keys and the queue-name budget" do
     # As after boot: the snapshot is the one the live configuration published.
     before { Pgbus.finalize! }
