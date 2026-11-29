@@ -19,7 +19,8 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
   let(:connection) { PGMQ::Connection.new(-> { raw_conn }, pool_size: 1, pool_timeout: 1) }
   let(:pgmq) { described_class.install(PGMQ::Client.new(connection)) }
   let(:dropped) { PG::ConnectionBad.new("server closed the connection unexpectedly") }
-  let(:stale) { PG::UnableToSend.new("no connection to the server") }
+  # The pg gem prefixes libpq's text with the function that refused the send.
+  let(:stale) { PG::UnableToSend.new("PQsendQueryParams no connection to the server\n") }
 
   def run_with(*outcomes)
     calls = 0
@@ -45,6 +46,22 @@ RSpec.describe Pgbus::Client::MidFlightGuard do
     expect { run_with(stale, closed) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
       expect(described_class.lost?(e)).to be(false)
     }
+  end
+
+  # Every wording pg raises for a refused send: libpq's text after the
+  # function name (pg_connection.c), bare from a synchronous PQexec, or pg's
+  # own "connection is closed".
+  [
+    "PQsendQuery no connection to the server\n",
+    "PQsendQueryParams no connection to the server\n",
+    "PQsendQueryPrepared no connection to the server\n",
+    "PQsendPrepare no connection to the server\n",
+    "no connection to the server\n",
+    "connection is closed"
+  ].each do |message|
+    it "counts #{message.inspect} as refused" do
+      expect(described_class::SEND_REFUSED).to match(message)
+    end
   end
 
   # The TLS EOF wordings are stale-connection patterns, but libpq raises them

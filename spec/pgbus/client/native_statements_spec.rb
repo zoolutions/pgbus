@@ -620,7 +620,7 @@ RSpec.describe Pgbus::Client::NativeStatements do
     # with_stale_connection_retry, whose fresh attempt would read short again
     # without raising.
     it "is not re-run by the stale-connection retry when the lost connection's text is a stale pattern" do
-      stale = PG::UnableToSend.new("no connection to the server")
+      stale = PG::UnableToSend.new("PQsendQueryPrepared no connection to the server\n")
       calls = 0
       allow(raw_conn).to receive(:exec_prepared).with(statements[:delete].name, [9]) do
         calls += 1
@@ -642,14 +642,14 @@ RSpec.describe Pgbus::Client::NativeStatements do
     # are raised on the read side, after the send.
     {
       "server closed, then a stale socket" =>
-        ["server closed the connection unexpectedly", "no connection to the server"],
+        ["server closed the connection unexpectedly", "PQsendQueryPrepared no connection to the server\n"],
       "a TLS SYSCALL EOF, then a stale socket" =>
-        ["PQconsumeInput() SSL SYSCALL error: EOF detected", "no connection to the server"],
+        ["PQconsumeInput() SSL SYSCALL error: EOF detected", "PQsendQueryPrepared no connection to the server\n"],
       "a TLS EOF on both runs" =>
         ["PQconsumeInput() SSL error: unexpected eof while reading",
          "PQconsumeInput() SSL error: unexpected eof while reading"],
       "a refused send, then a TLS EOF on the re-run" =>
-        ["no connection to the server", "PQconsumeInput() SSL SYSCALL error: EOF detected"]
+        ["PQsendQueryPrepared no connection to the server\n", "PQconsumeInput() SSL SYSCALL error: EOF detected"]
     }.each do |sequence, (first, second)|
       context "with #{sequence}" do
         def lost_twice(operation, args, rows, first, second)

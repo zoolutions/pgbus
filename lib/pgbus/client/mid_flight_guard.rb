@@ -30,12 +30,13 @@ module Pgbus
                "the call may have committed"
 
       # Raised before anything is sent: "no connection to the server" by
-      # libpq's PQsendQueryStart (the connection's status is not OK), and
-      # "connection is closed" by the pg gem on a finished connection.
-      # Anchored: in pipeline mode libpq keeps a queued command's error text
-      # and appends to it, so only a message that starts with one of these
-      # counts as refused.
-      SEND_REFUSED = /\A(?:no connection to the server|connection is closed)/i
+      # libpq's PQsendQueryStart (the connection's status is not OK), which
+      # the pg gem raises after the function's name ("PQsendQueryParams no
+      # connection to the server\n"), and "connection is closed" by the pg gem
+      # on a finished connection. The whole message must be one of these: in
+      # pipeline mode libpq keeps a queued command's error text and appends
+      # to it, so other text around them does not prove nothing was sent.
+      SEND_REFUSED = /\A(?:PQ\w+(?:\(\))? )?(?:no connection to the server|connection is closed)\s*\z/i
 
       # Hooked on the Connection, not the Client: PGMQ::Client#transaction
       # checks out through @connection.with_connection directly.
