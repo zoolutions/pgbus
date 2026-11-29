@@ -1,0 +1,19 @@
+spec/integration/client/transaction_lost_connection_spec.rb
+  s_acd85f2014a13a::t_d117630a892e12 82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "166edcee02288a7a6d66bbb5df6332e2388324d2",
+  "prompts": {},
+  "sessions": {
+    "s_acd85f2014a13a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "16838ed9-9edf-46ff-ad35-d7e03c94fa1a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
