@@ -69,6 +69,13 @@ module Pgbus
       attr_reader :pgmq_install_mutex
     end
 
+    # Whether an error message says the connection was dead before it was
+    # used (STALE_CONNECTION_PATTERNS). Shared by stale_connection_error? and
+    # MidFlightGuard.
+    def self.stale_connection_message?(message)
+      STALE_CONNECTION_PATTERN.match?(message.to_s)
+    end
+
     # Throttle window for PGMQ's enable_notify_insert trigger. Postgres
     # NOTIFYs are coalesced into one wake-up per window, so a value of 250ms
     # means: at most 4 broadcasts/sec per queue, regardless of insert rate.
@@ -116,7 +123,7 @@ module Pgbus
         # PG::Connection (libpq) is not thread-safe — concurrent access causes
         # segfaults and result corruption. Force pool_size=1 and serialize all
         # operations through a mutex.
-        @pgmq = PGMQ::Client.new(conn_opts, pool_size: 1, pool_timeout: config.pool_timeout)
+        @pgmq = build_pgmq(conn_opts, pool_size: 1, pool_timeout: config.pool_timeout)
         @pgmq_mutex = Mutex.new
         # No dedicated streams pool on this path: a second PGMQ::Client would
         # still funnel through the same non-thread-safe AR raw_connection.
@@ -139,7 +146,7 @@ module Pgbus
         # path, where statement_timeout would leak into application queries.
         conn_opts = apply_connection_bounds(conn_opts)
         conn_opts = wrap_session_gucs(conn_opts)
-        @pgmq = PGMQ::Client.new(conn_opts, pool_size: config.resolved_pool_size, pool_timeout: config.pool_timeout)
+        @pgmq = build_pgmq(conn_opts, pool_size: config.resolved_pool_size, pool_timeout: config.pool_timeout)
         @pgmq_mutex = nil
         # Dedicated streams pool (issue #315): isolates the durable-stream
         # publish INSERT (#send_stream_message) and the dispatcher's per-wake
@@ -161,8 +168,8 @@ module Pgbus
             apply_connection_bounds(config.streams_pool_connection_options)
           )
         )
-        @streams_pgmq = PGMQ::Client.new(@streams_conn_opts, pool_size: config.streams_pool_size,
-                                                             pool_timeout: config.streams_pool_timeout)
+        @streams_pgmq = build_pgmq(@streams_conn_opts, pool_size: config.streams_pool_size,
+                                                       pool_timeout: config.streams_pool_timeout)
       end
 
       # Wrap the streams pool so its live reference can be atomically hot-swapped
@@ -631,7 +638,9 @@ module Pgbus
 
     # Open a PGMQ transaction. The caller block may run twice if the first
     # attempt hits a pre-flight stale-connection error — safe because no SQL
-    # was sent on the first attempt (the connection was dead before the BEGIN).
+    # was sent on the first attempt (the connection was dead before the BEGIN;
+    # a first run lost mid-statement is marked by MidFlightGuard and not
+    # retried).
     def transaction(&block)
       with_stale_connection_retry do
         synchronized { @pgmq.transaction(&block) }
@@ -1162,7 +1171,7 @@ module Pgbus
       return { swapped: false, reason: :unchanged } if streams_pool.stats[:size] == new_size
 
       from_size = streams_pool.stats[:size]
-      new_pgmq = PGMQ::Client.new(
+      new_pgmq = build_pgmq(
         @streams_conn_opts, pool_size: new_size, pool_timeout: config.streams_pool_timeout
       )
       @streams_pool.swap(new_pgmq, from_size: from_size, to_size: new_size)
@@ -1868,14 +1877,14 @@ module Pgbus
     # Only pre-checkout / pre-flight errors belong here. Mid-flight errors
     # like "server closed the connection" or "connection to server was lost"
     # are excluded because PG may have already committed the INSERT before
-    # the socket died, and retrying would duplicate the message. That keeps
-    # pgbus's own retry from adding a duplicate; it does not stop the one
-    # below it: pgmq-ruby's auto_reconnect (left on) runs the
-    # with_connection block once more after any lost-connection error,
-    # these included, also when the statement already reached the server
-    # (documented since pgmq-ruby 0.10.0). An enqueue whose reply was lost
-    # can be stored twice, as at-least-once delivery allows; run_native
-    # guards archive and delete against that re-run.
+    # the socket died, and retrying would duplicate the message. pgmq-ruby's
+    # auto_reconnect (left on) still runs the with_connection block once more
+    # after any lost-connection error, these included (documented since
+    # pgmq-ruby 0.10.0), so a write whose reply was lost can run twice, as
+    # at-least-once delivery allows; run_native's rows check catches it for a
+    # native archive or delete. pgmq-ruby raises only that re-run's error,
+    # which can be one of these patterns: MidFlightGuard marks it when the
+    # first run was lost mid-statement, and stale_connection_error? skips it.
     #
     # See mensfeld/pgmq-ruby#94.
     STALE_CONNECTION_PATTERNS = [
@@ -1936,7 +1945,9 @@ module Pgbus
     # non-idempotent ops like delete/archive — a matched error means the
     # connection was dead *before* pgmq-ruby tried to use it, so no SQL was
     # ever sent. Mid-flight errors like "server closed the connection" are
-    # excluded from the pattern list for this reason.
+    # excluded from the pattern list for this reason, and a stale error from
+    # pgmq-ruby's re-run of a call lost mid-statement is marked by
+    # MidFlightGuard and excluded too.
 
     # Seconds by which the outer bounds (client-side tcp_user_timeout and the
     # Ruby Timeout last resort) exceed the server-side statement_timeout. Sizing
@@ -2328,6 +2339,12 @@ module Pgbus
       Pgbus.logger.info { "[Pgbus::Client] Connection circuit closed — database reachable again" }
     end
 
+    # Every PGMQ::Client pgbus builds (job pool, streams pool, a streams-pool
+    # resize) gets the MidFlightGuard on its connection.
+    def build_pgmq(conn_opts, pool_size:, pool_timeout:)
+      MidFlightGuard.install(PGMQ::Client.new(conn_opts, pool_size: pool_size, pool_timeout: pool_timeout))
+    end
+
     def with_stale_connection_retry
       attempts = 0
       begin
@@ -2373,12 +2390,15 @@ module Pgbus
       # A completion whose re-run came back short may have committed: never
       # re-run it again (NativeStatements#run_native).
       return false if NativeStatements.completion_lost?(error)
+      # A first run lost mid-statement, then a stale socket on pgmq-ruby's
+      # re-run: the first may have committed (MidFlightGuard).
+      return false if MidFlightGuard.lost?(error)
 
       # Substring match against any stale-connection pattern. Deliberately a
       # single Regexp rather than `STALE_CONNECTION_PATTERNS.any? { |p| msg.include?(p) }`:
       # Style/ArrayIntersect misfires on that shape and "corrects" it to
       # `patterns.intersect?(msg)`, which raises TypeError (String isn't an Array).
-      STALE_CONNECTION_PATTERN.match?(error.message.to_s)
+      Client.stale_connection_message?(error.message)
     end
 
     # Substring pgmq-ruby uses when a pool checkout times out — a

@@ -392,9 +392,11 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
         `auto_reconnect` (on; pgbus does not turn it off) runs each call once
         more on the next pooled connection after any lost-connection error,
         that one included, even when the statement had already reached the
-        server; pgbus sees the error only when that second run fails too. So
-        an enqueue whose reply was lost can be stored twice, as at-least-once
-        delivery allows.
+        server. So a write whose reply was lost can run twice, as
+        at-least-once delivery allows. pgmq-ruby raises only that second
+        run's error: when the first run was lost mid-statement, pgbus does
+        not retry it even if the second run's error says the connection was
+        dead before use.
 
         The first retry relies on pgmq-ruby's checkout health check, which
         resets a pooled connection that is not healthy: one the server closed,

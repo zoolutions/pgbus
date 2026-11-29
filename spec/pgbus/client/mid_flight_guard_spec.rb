@@ -1,0 +1,78 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "pg"
+require "connection_pool"
+
+# pgmq-ruby's auto_reconnect runs a with_connection block once more after a
+# lost-connection error and raises only that second run's error. When the
+# first run died mid-statement (it may have committed) and the second found a
+# stale socket, the raised text matched pgbus's stale-connection patterns and
+# with_stale_connection_retry ran the call a third time (issue #692 review).
+# These examples run pgmq-ruby's real PGMQ::Connection over a stubbed socket.
+RSpec.describe Pgbus::Client::MidFlightGuard do
+  before(:all) do # rubocop:disable RSpec/BeforeAfterAll
+    real_pgmq_connection_class
+  end
+
+  let(:raw_conn) { double("PG::Connection", finished?: false, status: PG::CONNECTION_OK, reset: nil) }
+  let(:connection) { PGMQ::Connection.new(-> { raw_conn }, pool_size: 1, pool_timeout: 1) }
+  let(:pgmq) { described_class.install(PGMQ::Client.new(connection)) }
+  let(:dropped) { PG::ConnectionBad.new("server closed the connection unexpectedly") }
+  let(:stale) { PG::UnableToSend.new("no connection to the server") }
+
+  def run_with(*outcomes)
+    calls = 0
+    result = pgmq.with_connection do |_conn|
+      outcome = outcomes.fetch(calls)
+      calls += 1
+      raise outcome if outcome.is_a?(Exception)
+
+      outcome
+    end
+    [result, calls]
+  end
+
+  it "marks a stale re-run whose first run was lost mid-statement" do
+    expect { run_with(dropped, stale) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(true)
+      expect(e.message).to include("server closed the connection unexpectedly", "no connection to the server")
+    }
+  end
+
+  it "leaves a stale error after a stale first run unmarked, so pgbus may retry it" do
+    expect { run_with(stale, stale) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(false)
+    }
+  end
+
+  it "leaves a mid-statement error unmarked: pgbus never retries it anyway" do
+    expect { run_with(dropped, dropped) }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(described_class.lost?(e)).to be(false)
+      expect(e.message).to include("server closed the connection")
+    }
+  end
+
+  it "returns a re-run that succeeds after a mid-statement loss" do
+    expect(run_with(dropped, :ok)).to eq([:ok, 2])
+  end
+
+  it "guards PGMQ::Client#transaction, which checks out through the connection directly" do
+    calls = 0
+    allow(raw_conn).to receive(:transaction) do
+      calls += 1
+      raise(calls == 1 ? dropped : stale) # the COMMIT's reply lost, then a stale socket
+    end
+
+    expect { pgmq.transaction { |_txn| nil } }.to raise_error(PGMQ::Errors::ConnectionError) { |e|
+      expect(e.message).to start_with("Transaction failed:")
+      expect(described_class.lost?(e)).to be(true)
+    }
+    expect(calls).to eq(2)
+  end
+
+  it "is not lost? for other errors" do
+    expect(described_class.lost?(PGMQ::Errors::ConnectionError.new("no connection to the server"))).to be(false)
+    expect(described_class.lost?(RuntimeError.new(described_class::MARKER))).to be(false)
+  end
+end

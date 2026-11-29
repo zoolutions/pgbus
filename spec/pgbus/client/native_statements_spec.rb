@@ -58,7 +58,11 @@ RSpec.describe Pgbus::Client::NativeStatements do
     described_class.reset!
     real_pgmq_connection_error
     allow(Pgbus::Client).to receive(:load_pgmq_gem!)
-    stub_const("PGMQ::Client", Class.new { def initialize(*, **); end })
+    # A bare stand-in with the one method MidFlightGuard.install calls.
+    stub_const("PGMQ::Client", Class.new do
+      def initialize(*, **); end
+      def connection = Object.new
+    end)
     stub_const("PGMQ::Message", message_class)
     allow(mock_pgmq).to receive(:with_connection).and_yield(raw_conn)
     allow(raw_conn).to receive(:exec_params)
@@ -554,6 +558,8 @@ RSpec.describe Pgbus::Client::NativeStatements do
     before do
       connection_error
       allow(raw_conn).to receive_messages(finished?: false, status: PG::CONNECTION_OK, reset: nil)
+      # The client installs MidFlightGuard on this connection, as on a real one.
+      allow(mock_pgmq).to receive(:connection).and_return(real_connection)
       allow(mock_pgmq).to receive(:with_connection) { |&blk| real_connection.with_connection(&blk) }
       client.native_ready?(queue)
       allow(client).to receive(:sleep)
@@ -626,6 +632,49 @@ RSpec.describe Pgbus::Client::NativeStatements do
       expect { client.delete_message("default", 9) }.to raise_error(connection_error, /it may have committed/)
       expect(calls).to eq(2)
       expect(described_class.completion_lost?(PGMQ::Errors::ConnectionError.new("boom"))).to be(false)
+    end
+
+    # pgmq-ruby raises only its re-run's error. A first run lost mid-statement
+    # (it may have committed) followed by a stale socket used to read as a
+    # stale error, and with_stale_connection_retry ran the call a third time
+    # (issue #692 review).
+    context "when the first run was lost mid-statement and pgmq-ruby's re-run met a stale socket" do
+      def lost_then_stale(operation, args, rows)
+        calls = 0
+        allow(raw_conn).to receive(:exec_prepared).with(statements[operation].name, args) do
+          calls += 1
+          raise dropped if calls == 1 # committed, reply lost
+          raise PG::UnableToSend, "no connection to the server" if calls == 2
+
+          pg_result(rows)
+        end
+        -> { calls }
+      end
+
+      it "does not re-run a delete, and the executor claims it as ambiguous" do
+        config.completed_jobs = :delete
+        calls = lost_then_stale(:delete, [9], [])
+
+        expect { client.delete_message("default", 9) }
+          .to raise_error(connection_error, /may have committed.*server closed the connection/)
+        expect(calls.call).to eq(2)
+        expect(client).not_to have_received(:sleep)
+
+        executor = Pgbus::ActiveJob::Executor.new(client: client, config: config)
+        allow(Pgbus.logger).to receive(:warn)
+        calls = lost_then_stale(:delete, [9], [])
+        expect(executor.send(:complete_from, "default", 9)).to eq(:ambiguous)
+        expect(calls.call).to eq(3) # two runs in pgmq-ruby, then the executor's own retry
+      end
+
+      it "does not run a send a third time" do
+        calls = lost_then_stale(:send, anything, [{ "msg_id" => "1" }])
+
+        expect { client.send_message("default", { "a" => 1 }) }
+          .to raise_error(connection_error, /may have committed/)
+        expect(calls.call).to eq(2)
+        expect(client).not_to have_received(:sleep)
+      end
     end
 
     it "counts each id once when a batch names an id twice" do

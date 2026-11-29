@@ -2130,6 +2130,19 @@ RSpec.describe Pgbus::Client do
     let(:job_pgmq) { build_mock_pgmq }
     let(:streams_pgmq) { build_mock_pgmq }
 
+    # Issue #692 review: every PGMQ connection pgbus builds marks a re-run
+    # whose first run was lost mid-statement, so the stale retry skips it.
+    it "installs MidFlightGuard on the job pool, the streams pool and a resized streams pool" do
+      client # force construction
+      resized = build_mock_pgmq
+      allow(PGMQ::Client).to receive(:new).and_return(resized)
+      client.resize_streams_pool(config.streams_pool_size + 1)
+
+      [job_pgmq, streams_pgmq, resized].each do |pgmq|
+        expect(pgmq.connection.singleton_class).to include(Pgbus::Client::MidFlightGuard)
+      end
+    end
+
     it "builds a second PGMQ::Client sized by streams_pool_size / streams_pool_timeout" do
       config.streams_pool_size = 8
       config.streams_pool_timeout = 3
