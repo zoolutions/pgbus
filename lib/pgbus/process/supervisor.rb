@@ -1009,7 +1009,8 @@ module Pgbus
         wchan = File.read(File.join(dir, "wchan")).strip
         wchan = "-" if wchan.empty? || wchan == "0"
         ", state=#{state} wchan=#{wchan}"
-      rescue SystemCallError, IOError, NoMethodError
+      rescue StandardError
+        # A diagnostic must never veto the kill that follows it.
         ""
       end
 
@@ -1132,9 +1133,16 @@ module Pgbus
         flush_standard_streams
       end
 
+      # The logger's own device too: a logger on STDOUT after $stdout was
+      # reassigned, or on an unsynced IO of its own, buffers apart from them.
+      # Logger keeps its device private (@logdev), and ActiveSupport's
+      # BroadcastLogger fans out to several loggers.
       def flush_standard_streams
-        [$stdout, $stderr].each do |io|
-          io.flush
+        logger = Pgbus.logger
+        loggers = logger.respond_to?(:broadcasts) ? logger.broadcasts : [logger]
+        devices = loggers.filter_map { |log| log.instance_variable_get(:@logdev)&.dev }
+        ([$stdout, $stderr] + devices).uniq.each do |io|
+          io.flush if io.respond_to?(:flush)
         rescue IOError, SystemCallError
           nil
         end

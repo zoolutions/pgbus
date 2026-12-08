@@ -598,7 +598,7 @@ RSpec.describe Pgbus::Process::Supervisor do
     end
 
     it "still forks when releasing the connections fails" do
-      allow(Pgbus).to receive(:release_client_connections_for_fork!).and_raise(PG::ConnectionBad, "gone")
+      allow(Pgbus).to receive(:release_client_connections_for_fork!).and_raise(StandardError, "gone")
 
       supervisor.send(:fork_dispatcher)
 

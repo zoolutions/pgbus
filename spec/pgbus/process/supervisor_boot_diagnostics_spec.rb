@@ -59,6 +59,14 @@ RSpec.describe Pgbus::Process::Supervisor do
     end
   end
 
+  # The whole dump: the header announces N threads and all N entries follow.
+  # Only the tail is lost without the flush (a large dump overflows the
+  # buffer and flushes its head on its own).
+  def complete_dump?(output, pid)
+    count = output[/Thread dump pid=#{pid} \((\d+) threads/, 1]
+    count && output.scan("[Pgbus] Thread #<Thread").size >= count.to_i
+  end
+
   # Everything the parent and the child wrote to the log pipe. The parent's
   # copy of the writer is the last open end once the child is dead.
   def log_output
@@ -84,8 +92,7 @@ RSpec.describe Pgbus::Process::Supervisor do
     output = log_output
     expect(output).to include("worker pid=#{child_pid} boot timeout")
     expect(output).to include("last boot stage=load_rails_app")
-    expect(output).to include("Thread dump pid=#{child_pid}")
-    expect(output).to include("load_rails_app")
+    expect(complete_dump?(output, child_pid)).to be true
   ensure
     supervisor.send(:restore_signals)
   end
@@ -106,6 +113,37 @@ RSpec.describe Pgbus::Process::Supervisor do
   ensure
     RSpec::Mocks.space.proxy_for(supervisor).reset
     supervisor.send(:restore_signals)
+  end
+
+  # A small dump never fills the IO buffer, so only the flush gets it out
+  # before the SIGKILL: read it back without closing the writer.
+  describe "the thread dump flush" do
+    let(:small_dump) { [["#<Thread:main run>", ["app/boot.rb:1:in 'load'"]]] }
+
+    def unflushed_read(reader)
+      reader.read_nonblock(65_536)
+    rescue IO::WaitReadable
+      ""
+    end
+
+    it "flushes $stdout, where Logger.new($stdout) writes" do
+      supervisor.send(:log_thread_dump, small_dump)
+
+      expect(unflushed_read(log_reader)).to include("Thread dump pid=#{Process.pid} (1 threads")
+    end
+
+    it "flushes the logger's own device when it is not $stdout" do
+      device_reader, device_writer = IO.pipe
+      device_writer.sync = false
+      config.logger = Logger.new(device_writer)
+
+      supervisor.send(:log_thread_dump, small_dump)
+
+      expect(unflushed_read(device_reader)).to include("app/boot.rb:1:in 'load'")
+    ensure
+      device_writer&.close
+      device_reader&.close
+    end
   end
 
   it "names the boot stage of a pipeless child too" do
@@ -140,6 +178,13 @@ RSpec.describe Pgbus::Process::Supervisor do
       fake_proc(4242, stat: "4242 (ruby (worker)) D 1 4242 4242 0 -1", wchan: "futex_wait_queue")
 
       expect(kill_victim(4242)).to include("boot timeout, state=D wchan=futex_wait_queue — dumping threads")
+    end
+
+    it "still kills the child when /proc holds something it cannot parse" do
+      fake_proc(4244, stat: "garbage without a command", wchan: "x")
+
+      expect(kill_victim(4244)).to include("worker pid=4244 boot timeout — dumping threads")
+      expect(Process).to have_received(:kill).with("KILL", 4244)
     end
 
     it "adds nothing where /proc is not readable" do

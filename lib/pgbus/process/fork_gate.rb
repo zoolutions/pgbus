@@ -14,9 +14,9 @@ module Pgbus
     # wedged holder (a connect hanging on DNS) must never block a restart, so
     # past the bound it logs and forks anyway.
     class ForkGate
-      # Covers a connect, the primary check and the 2s delivery probe of the
-      # hub listener, with room to spare.
-      DEFAULT_WAIT_SECONDS = 10
+      # Covers the hub listener's connect (DedicatedConnection's
+      # connect_timeout is 10s), its primary check and its 2s delivery probe.
+      DEFAULT_WAIT_SECONDS = 15
       POLL_SECONDS = 0.01
 
       def initialize(wait_seconds: DEFAULT_WAIT_SECONDS, logger: Pgbus.logger)
