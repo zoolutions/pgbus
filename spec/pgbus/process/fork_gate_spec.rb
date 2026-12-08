@@ -32,7 +32,7 @@ RSpec.describe Pgbus::Process::ForkGate do
     await(holding, "the holder to take the gate")
 
     gate.around_fork { events << :fork }
-    holder.join(5)
+    expect(holder.join(5)).to eq(holder)
 
     expect(Array.new(events.size) { events.pop }).to eq(%i[held released fork])
   end
@@ -49,7 +49,7 @@ RSpec.describe Pgbus::Process::ForkGate do
       expect(holder.status).to eq("sleep")
       events << :forked
     end
-    holder.join(5)
+    expect(holder.join(5)).to eq(holder)
 
     expect(Array.new(events.size) { events.pop }).to eq(%i[forked held])
   end
@@ -71,7 +71,7 @@ RSpec.describe Pgbus::Process::ForkGate do
       forked = false
       gate.around_fork { forked = true }
       release << :go
-      holder.join(5)
+      expect(holder.join(5)).to eq(holder)
 
       expect(forked).to be true
       expect(logger).to have_received(:warn).with(no_args) do |&block|

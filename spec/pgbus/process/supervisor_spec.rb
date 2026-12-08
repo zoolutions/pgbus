@@ -595,7 +595,7 @@ RSpec.describe Pgbus::Process::Supervisor do
       holding.pop(timeout: 5) || raise("timed out waiting for the holder to take the gate")
 
       supervisor.send(:fork_dispatcher)
-      holder.join(5)
+      expect(holder.join(5)).to eq(holder)
 
       expect(Array.new(order.size) { order.pop }).to eq(%i[held let_go fork])
     end
