@@ -11,6 +11,8 @@
 
 ### Security
 
+- **websocket-driver 0.9.2 (was 0.9.1) and rack 3.2.9 (was 3.2.8)** in the development, Rails 7.1 and docs lockfiles, for the advisories `bundle-audit` reports against them (GHSA-xr87-hm5c-qpwp, CVE-2026-144293: memory exhaustion in websocket-driver; GHSA-58mf-c3jj-277p, GHSA-frgv-948x-h96g, GHSA-q3c8-h5pg-2836, GHSA-r243-pfwh-7rpx: multipart parsing in rack). The gemspec pins neither.
+
 ## [1.2.1] - 2026-11-30
 
 ### Fixed
