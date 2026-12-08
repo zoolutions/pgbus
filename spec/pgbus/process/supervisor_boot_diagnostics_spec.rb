@@ -132,6 +132,30 @@ RSpec.describe Pgbus::Process::Supervisor do
       expect(unflushed_read(log_reader)).to include("Thread dump pid=#{Process.pid} (1 threads")
     end
 
+    it "flushes each device of an ActiveSupport::BroadcastLogger" do
+      device_reader, device_writer = IO.pipe
+      device_writer.sync = false
+      config.logger = ActiveSupport::BroadcastLogger.new(Logger.new(IO::NULL), Logger.new(device_writer))
+
+      supervisor.send(:log_thread_dump, small_dump)
+
+      expect(unflushed_read(device_reader)).to include("app/boot.rb:1:in 'load'")
+    ensure
+      device_writer&.close
+      device_reader&.close
+    end
+
+    it "still flushes $stdout when the logger's device cannot be found" do
+      logger = Logger.new($stdout)
+      logger.instance_variable_set(:@logdev, Object.new)
+      config.logger = logger
+      allow(logger).to receive(:error) { |&block| log_writer.write("#{block.call}\n") }
+
+      supervisor.send(:log_thread_dump, small_dump)
+
+      expect(unflushed_read(log_reader)).to include("Thread dump pid=")
+    end
+
     it "flushes the logger's own device when it is not $stdout" do
       device_reader, device_writer = IO.pipe
       device_writer.sync = false
@@ -180,8 +204,10 @@ RSpec.describe Pgbus::Process::Supervisor do
       expect(kill_victim(4242)).to include("boot timeout, state=D wchan=futex_wait_queue — dumping threads")
     end
 
-    it "still kills the child when /proc holds something it cannot parse" do
-      fake_proc(4244, stat: "garbage without a command", wchan: "x")
+    it "still kills the child when reading /proc raises something unexpected" do
+      fake_proc(4244, stat: "4244 (ruby) S 1", wchan: "x")
+      allow(File).to receive(:read).and_call_original
+      allow(File).to receive(:read).with(File.join(proc_root, "4244", "wchan")).and_raise(ArgumentError, "odd")
 
       expect(kill_victim(4244)).to include("worker pid=4244 boot timeout — dumping threads")
       expect(Process).to have_received(:kill).with("KILL", 4244)

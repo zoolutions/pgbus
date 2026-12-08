@@ -248,10 +248,10 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
         channel from `/proc` (`state=D wchan=futex_wait_queue`), the only trace
         of a child stuck in native code.
 
-        Every pgbus process, the supervisor included, answers `TTIN` by logging
-        each of its threads with its backtrace at ERROR and flushing `$stdout`
-        and `$stderr`, so the dump reaches a piped container log before the
-        SIGKILL. A child has the handler from its first instruction. You can send
+        The supervisor and every child it forks answer `TTIN` by logging
+        each of its threads with its backtrace at ERROR and flushing `$stdout`,
+        `$stderr` and the logger's own device, so the dump reaches a piped
+        container log before the SIGKILL. A child has the handler from its first instruction. You can send
         it yourself to a running process; it keeps running:
       MD
       DocsUI::Code(<<~SHELL, lexer: :shell)

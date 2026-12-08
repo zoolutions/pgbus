@@ -1138,14 +1138,24 @@ module Pgbus
       # Logger keeps its device private (@logdev), and ActiveSupport's
       # BroadcastLogger fans out to several loggers.
       def flush_standard_streams
-        logger = Pgbus.logger
-        loggers = logger.respond_to?(:broadcasts) ? logger.broadcasts : [logger]
-        devices = loggers.filter_map { |log| log.instance_variable_get(:@logdev)&.dev }
-        ([$stdout, $stderr] + devices).uniq.each do |io|
+        ([$stdout, $stderr] + logger_devices).uniq.each do |io|
           io.flush if io.respond_to?(:flush)
         rescue IOError, SystemCallError
           nil
         end
+      end
+
+      # Best effort: a logger whose device cannot be found must not keep
+      # $stdout and $stderr from being flushed.
+      def logger_devices
+        logger = Pgbus.logger
+        loggers = logger.respond_to?(:broadcasts) ? logger.broadcasts : [logger]
+        loggers.filter_map do |log|
+          logdev = log.instance_variable_get(:@logdev)
+          logdev.dev if logdev.respond_to?(:dev)
+        end
+      rescue StandardError
+        []
       end
 
       # Lenient bootstrap for the parent (supervisor.rb#run). A transiently
