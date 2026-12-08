@@ -23,6 +23,13 @@ module Pgbus
       RESTART_BACKOFF_BASE = 1
       RESTART_BACKOFF_MAX = 60
 
+      # Boot stages a child reports on its liveness pipe before each step
+      # (issue #708), so a boot-timeout line names the step it hung in. A
+      # stage is written as its index + 1: the loop tick byte is "\0", and
+      # only that byte checks a child in or feeds the stall check.
+      BOOT_STAGES = %i[forked setup_child_process load_rails_app bootstrap_queues build run].freeze
+      LIVENESS_TICK_BYTE = 0
+
       attr_reader :config
       # The host-level shared LISTEN hub (issue #381). nil under :fork scope,
       # when notify wakeups are off entirely, or when no worker/consumer role
@@ -39,8 +46,11 @@ module Pgbus
       # private ivars. All default to the empty/false values production always
       # starts from.
       def initialize(config: Pgbus.configuration, forks: {}, shutting_down: false,
-                     pending_restarts: [], last_watchdog_at: nil, notify_hub: nil)
+                     pending_restarts: [], last_watchdog_at: nil, notify_hub: nil, proc_root: "/proc")
         @config = config
+        # Where the watchdog reads a hung child's kernel state (Linux only;
+        # injectable so the spec runs on any host).
+        @proc_root = proc_root
         @forks = forks
         @shutting_down = shutting_down
         @last_watchdog_at = last_watchdog_at || monotonic_now
@@ -339,6 +349,7 @@ module Pgbus
 
         spawned_wall_at = Time.current
         pid = fork do
+          boot_stage(liveness_writer, :forked)
           # Child owns the liveness writer + wake reader; close this fork's
           # own copies of the parent-side ends. Sibling pipe ends and the
           # hub's LISTEN socket are released in setup_child_process, which
@@ -346,9 +357,13 @@ module Pgbus
           liveness_reader.close
           wake_writer&.close
           restore_signals
+          boot_stage(liveness_writer, :setup_child_process)
           setup_child_process
+          boot_stage(liveness_writer, :load_rails_app)
           load_rails_app
+          boot_stage(liveness_writer, :bootstrap_queues)
           bootstrap_queues!
+          boot_stage(liveness_writer, :build)
           worker = Worker.new(
             queues: queues, threads: threads, config: config,
             single_active_consumer: single_active, consumer_priority: priority,
@@ -358,6 +373,7 @@ module Pgbus
             capsule: worker_config[:name], process: process_label(worker_config, process_index),
             liveness_pipe: liveness_writer, wake_pipe: wake_reader
           )
+          boot_stage(liveness_writer, :run)
           worker.run
         end
 
@@ -417,24 +433,46 @@ module Pgbus
 
       def fork_dispatcher
         note_intended_child
+        stage_reader, stage_writer = IO.pipe
         spawned_wall_at = Time.current
         pid = fork do
+          boot_stage(stage_writer, :forked)
+          stage_reader.close
           restore_signals
+          boot_stage(stage_writer, :setup_child_process)
           setup_child_process
+          boot_stage(stage_writer, :load_rails_app)
           load_rails_app
+          boot_stage(stage_writer, :build)
           dispatcher = Dispatcher.new(config: config)
+          boot_stage(stage_writer, :run)
           dispatcher.run
         end
 
-        unless pid
-          Pgbus.logger.error { "[Pgbus] Failed to fork dispatcher" }
-          return
-        end
+        return fork_failed(:dispatcher, stage_reader, stage_writer) unless pid
 
-        @forks[pid] = { type: :dispatcher, spawned_at: monotonic_now, spawned_wall_at: spawned_wall_at, checked_in: false }
-        Pgbus.logger.info { "[Pgbus] Forked dispatcher pid=#{pid}" }
+        register_pipeless_fork(pid, :dispatcher, spawned_wall_at, stage_reader, stage_writer)
       rescue Errno::EAGAIN, Errno::ENOMEM => e
+        close_pipe(stage_reader)
+        close_pipe(stage_writer)
         ErrorReporter.report(e, { action: "fork_dispatcher" })
+      end
+
+      # The dispatcher, scheduler and outbox poller check in through their
+      # process row; their liveness pipe carries boot stages only (#708).
+      def register_pipeless_fork(pid, type, spawned_wall_at, stage_reader, stage_writer)
+        close_pipe(stage_writer)
+        @forks[pid] = {
+          type: type, spawned_at: monotonic_now, spawned_wall_at: spawned_wall_at,
+          liveness_reader: stage_reader, pipe_seen: false, checked_in: false
+        }
+        Pgbus.logger.info { "[Pgbus] Forked #{type.to_s.tr("_", " ")} pid=#{pid}" }
+      end
+
+      def fork_failed(type, *pipes)
+        pipes.each { |io| close_pipe(io) }
+        Pgbus.logger.error { "[Pgbus] Failed to fork #{type.to_s.tr("_", " ")}" }
+        nil
       end
 
       # The scheduler runs recurring tasks and deploy tasks (issue #536);
@@ -449,26 +487,32 @@ module Pgbus
 
       def fork_scheduler
         note_intended_child
+        stage_reader, stage_writer = IO.pipe
         spawned_wall_at = Time.current
         pid = fork do
+          boot_stage(stage_writer, :forked)
+          stage_reader.close
           restore_signals
+          boot_stage(stage_writer, :setup_child_process)
           setup_child_process
+          boot_stage(stage_writer, :load_rails_app)
           load_rails_app
           load_recurring_config if config.recurring_enabled
           load_deploy_tasks_config if config.deploy_tasks_enabled
+          boot_stage(stage_writer, :bootstrap_queues)
           bootstrap_queues!
+          boot_stage(stage_writer, :build)
           scheduler = Recurring::Scheduler.new(config: config)
+          boot_stage(stage_writer, :run)
           scheduler.run
         end
 
-        unless pid
-          Pgbus.logger.error { "[Pgbus] Failed to fork scheduler" }
-          return
-        end
+        return fork_failed(:scheduler, stage_reader, stage_writer) unless pid
 
-        @forks[pid] = { type: :scheduler, spawned_at: monotonic_now, spawned_wall_at: spawned_wall_at, checked_in: false }
-        Pgbus.logger.info { "[Pgbus] Forked scheduler pid=#{pid}" }
+        register_pipeless_fork(pid, :scheduler, spawned_wall_at, stage_reader, stage_writer)
       rescue Errno::EAGAIN, Errno::ENOMEM => e
+        close_pipe(stage_reader)
+        close_pipe(stage_writer)
         ErrorReporter.report(e, { action: "fork_scheduler" })
       end
 
@@ -557,16 +601,21 @@ module Pgbus
 
         spawned_wall_at = Time.current
         pid = fork do
+          boot_stage(liveness_writer, :forked)
           # Child owns the liveness writer + wake reader; close this fork's
           # own copies of the parent-side ends (see fork_worker).
           liveness_reader.close
           wake_writer&.close
           restore_signals
+          boot_stage(liveness_writer, :setup_child_process)
           setup_child_process
+          boot_stage(liveness_writer, :load_rails_app)
           load_rails_app
+          boot_stage(liveness_writer, :build)
           consumer = Consumer.new(topics: topics, threads: threads, config: config,
                                   read_ahead: config.read_ahead_for(consumer_config),
                                   liveness_pipe: liveness_writer, wake_pipe: wake_reader)
+          boot_stage(liveness_writer, :run)
           consumer.run
         end
 
@@ -622,23 +671,28 @@ module Pgbus
 
       def fork_outbox_poller
         note_intended_child
+        stage_reader, stage_writer = IO.pipe
         spawned_wall_at = Time.current
         pid = fork do
+          boot_stage(stage_writer, :forked)
+          stage_reader.close
           restore_signals
+          boot_stage(stage_writer, :setup_child_process)
           setup_child_process
+          boot_stage(stage_writer, :load_rails_app)
           load_rails_app
+          boot_stage(stage_writer, :build)
           poller = Outbox::Poller.new(config: config)
+          boot_stage(stage_writer, :run)
           poller.run
         end
 
-        unless pid
-          Pgbus.logger.error { "[Pgbus] Failed to fork outbox poller" }
-          return
-        end
+        return fork_failed(:outbox_poller, stage_reader, stage_writer) unless pid
 
-        @forks[pid] = { type: :outbox_poller, spawned_at: monotonic_now, spawned_wall_at: spawned_wall_at, checked_in: false }
-        Pgbus.logger.info { "[Pgbus] Forked outbox poller pid=#{pid}" }
+        register_pipeless_fork(pid, :outbox_poller, spawned_wall_at, stage_reader, stage_writer)
       rescue Errno::EAGAIN, Errno::ENOMEM => e
+        close_pipe(stage_reader)
+        close_pipe(stage_writer)
         ErrorReporter.report(e, { action: "fork_outbox_poller" })
       end
 
@@ -851,7 +905,7 @@ module Pgbus
 
           info[:boot_timed_out] = true
           [pid, "#{info[:type]} pid=#{pid} boot timeout (no check-in #{waited.round}s after fork, " \
-                "boot_timeout=#{boot_timeout}s)"]
+                "boot_timeout=#{boot_timeout}s), last boot stage=#{info[:boot_stage] || "none"}"]
         end
       end
 
@@ -900,7 +954,9 @@ module Pgbus
         return if victims.empty?
 
         signalled = victims.filter_map do |pid, reason|
-          Pgbus.logger.error { "[Pgbus] Supervisor watchdog: #{reason} — dumping threads (TTIN), then SIGKILL" }
+          Pgbus.logger.error do
+            "[Pgbus] Supervisor watchdog: #{reason}#{kernel_wait_state(pid)} — dumping threads (TTIN), then SIGKILL"
+          end
           signal_child("TTIN", pid) && pid
         end
         return if signalled.empty?
@@ -920,13 +976,30 @@ module Pgbus
         sleep(WATCHDOG_DUMP_GRACE)
       end
 
-      # Drain each worker's liveness pipe. Any readable byte means the worker's
-      # loop advanced since the last drain, so we stamp arrival on the parent's
-      # own monotonic clock (never a worker timestamp — that would cross the
-      # fork's incomparable CLOCK_MONOTONIC) and arm pipe_seen. Bounded to a
-      # few reads per reader so a fast-writing worker can't wedge the 1s loop;
-      # "any bytes ⇒ alive" needs no full drain. Per-reader rescue so one
-      # closed reader (racing reap/shutdown) can't skip the rest.
+      # ", state=D wchan=futex_wait_queue" from /proc (Linux), "" where it
+      # cannot be read (issue #708). A child stuck in native code never runs
+      # its TTIN trap, so this is the only trace of where it waits. The state
+      # field follows the last ")" of stat: the command name may hold one.
+      def kernel_wait_state(pid)
+        dir = File.join(@proc_root, pid.to_s)
+        stat = File.read(File.join(dir, "stat"))
+        state = stat[(stat.rindex(")") + 1)..].split.first
+        wchan = File.read(File.join(dir, "wchan")).strip
+        wchan = "-" if wchan.empty? || wchan == "0"
+        ", state=#{state} wchan=#{wchan}"
+      rescue SystemCallError, IOError, NoMethodError
+        ""
+      end
+
+      # Drain each child's liveness pipe. A tick byte means the worker's loop
+      # advanced since the last drain, so we stamp arrival on the parent's own
+      # monotonic clock (never a worker timestamp — that would cross the
+      # fork's incomparable CLOCK_MONOTONIC) and arm pipe_seen. A boot stage
+      # byte only records the stage (issue #708): it must never check a child
+      # in or arm the stall check, or a slow eager_load! would be killed as
+      # stalled. Bounded to a few reads per reader so a fast-writing worker
+      # can't wedge the 1s loop. Per-reader rescue so one closed reader
+      # (racing reap/shutdown) can't skip the rest.
       def drain_liveness_pipes
         now = monotonic_now
         @forks.each_value do |info|
@@ -936,8 +1009,7 @@ module Pgbus
           read_any = false
           begin
             2.times do
-              reader.read_nonblock(4096)
-              read_any = true
+              read_any = true if record_liveness_bytes(info, reader.read_nonblock(4096))
             end
           rescue IO::WaitReadable, EOFError
             # empty / drained, or writer closed (worker exiting — reap handles it)
@@ -952,6 +1024,27 @@ module Pgbus
           info[:pipe_seen] = true
           info[:checked_in] = true
         end
+      end
+
+      # Records the last boot stage in +bytes+; true when they hold a tick.
+      def record_liveness_bytes(info, bytes)
+        tick = false
+        bytes.each_byte do |byte|
+          if byte == LIVENESS_TICK_BYTE
+            tick = true
+          elsif (stage = BOOT_STAGES[byte - 1])
+            info[:boot_stage] = stage
+          end
+        end
+        tick
+      end
+
+      # Child side: report the boot step about to run. Best effort and never
+      # blocking: a full pipe or a closed parent must not stall the boot.
+      def boot_stage(io, stage)
+        io&.write_nonblock((BOOT_STAGES.index(stage) + 1).chr, exception: false)
+      rescue IOError, SystemCallError
+        nil
       end
 
       def signal_children(sig)
@@ -981,23 +1074,47 @@ module Pgbus
         end
       end
 
-      # `kill -TTIN <child pid>` logs every thread's backtrace at ERROR and
-      # leaves the child running; the watchdog sends it before a SIGKILL
-      # (issue #587). Logger takes a lock, which Ruby forbids in trap context,
-      # so the trap snapshots the backtraces and one short-lived thread logs.
+      # The supervisor traps TTIN too (issue #708): a child inherits the trap
+      # from its first instruction, so TTIN dumps a child blocked before
+      # setup_child_process (in a Process._fork hook, in restore_signals)
+      # instead of stopping it, and `kill -TTIN <supervisor>` dumps the
+      # supervisor. restore_signals leaves TTIN alone; shutdown restores it.
+      def setup_signals
+        super
+        @previous_ttin_handler = install_thread_dump_trap
+      end
+
+      # `kill -TTIN <pid>` logs every thread's backtrace at ERROR and leaves
+      # the process running; the watchdog sends it before a SIGKILL (issue
+      # #587). Logger takes a lock, which Ruby forbids in trap context, so the
+      # trap snapshots the backtraces and one short-lived thread logs.
       def install_thread_dump_trap
         trap("TTIN") do
           dump = Thread.list.map { |thread| [thread.inspect, thread.backtrace] }
+          # A short-lived thread per dump: the trap cannot take the logger's lock.
           Thread.new { log_thread_dump(dump) } # rubocop:disable ThreadSafety/NewThread
         end
       end
 
+      # Flushed at the end (issue #708): a logger on a piped $stdout is not
+      # synced, and the watchdog's SIGKILL WATCHDOG_DUMP_GRACE seconds later
+      # discards whatever is still in the child's userspace buffer.
       def log_thread_dump(dump)
         Pgbus.logger.error { "[Pgbus] Thread dump pid=#{::Process.pid} (#{dump.size} threads, TTIN)" }
         dump.each do |label, backtrace|
           Pgbus.logger.error do
             "[Pgbus] Thread #{label}\n  #{Array(backtrace).join("\n  ")}"
           end
+        end
+      ensure
+        flush_standard_streams
+      end
+
+      def flush_standard_streams
+        [$stdout, $stderr].each do |io|
+          io.flush
+        rescue IOError, SystemCallError
+          nil
         end
       end
 
@@ -1161,6 +1278,7 @@ module Pgbus
         @health_server&.stop
         @heartbeat&.stop
         restore_signals
+        trap("TTIN", @previous_ttin_handler || "DEFAULT") if defined?(@previous_ttin_handler)
         Pgbus.logger.info { "[Pgbus] Supervisor stopped" }
       end
     end
