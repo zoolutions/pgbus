@@ -1,0 +1,23 @@
+lib/pgbus/process/supervisor.rb
+  s_d5bdaa4ac12cad::t_e4f9e98c124e87 1114-1115
+  s_d5bdaa4ac12cad::t_f820e133602b8c 26-32,49,51-53,352,360,362,364,366,376,436,439-440,442,444,446,448,452,454,456-457,461-477,490,493-494,496,498,502,504,506,510,512,514-515,604,610,612,614,618,674,677-678,680,682,684,686,690,692,694-695,908,957-959,979-1002,1012,1029-1049,1077-1090,1094,1099-1101,1109-1113,1116-1118,1281
+spec/pgbus/process/supervisor_boot_diagnostics_spec.rb
+  s_d5bdaa4ac12cad::t_e4f9e98c124e87 7,10,14-20,22-24,28,33-36,44-45,65-67,69
+  s_d5bdaa4ac12cad::t_74fe8646b0161f 1-6,8-9,11-13,21,25-27,29-32,37-43,46-64,68,70-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "94ee9fb3019644fddf1e71d214b5756c137db211",
+  "prompts": {},
+  "sessions": {
+    "s_d5bdaa4ac12cad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8d28d63f-d0c8-41f3-aa4a-b101a22041bc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
