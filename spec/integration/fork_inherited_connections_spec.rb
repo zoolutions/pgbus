@@ -84,6 +84,9 @@ RSpec.describe "Fork-inherited connections (integration)", :integration do
       Pgbus.reset_client!
       example.run
     ensure
+      # Drop the shared client without Client#close, which would close
+      # ActiveRecord's own connection under the rest of the suite.
+      Pgbus.release_client_connections_for_fork!
       config.connection_params = nil
       config.database_url = url
       Pgbus.reset_client!
