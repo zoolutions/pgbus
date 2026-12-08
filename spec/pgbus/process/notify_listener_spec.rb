@@ -220,11 +220,17 @@ RSpec.describe Pgbus::Process::NotifyListener do
     let(:in_window) { Queue.new }
     let(:leave_window) { Queue.new }
 
+    # Bounded handoff: a listener that fails before the window fails the
+    # example instead of hanging the suite.
+    def await(queue)
+      queue.pop(timeout: 5) || raise("timed out waiting for the connect window")
+    end
+
     before do
       allow(fake_pg).to receive(:socket_io).and_return(socket_io)
       allow(Pgbus::Process::PrimaryValidator).to receive(:validate_primary!) do |conn|
         in_window << :entered
-        leave_window.pop
+        leave_window.pop(timeout: 5)
         conn
       end
     end
@@ -233,7 +239,7 @@ RSpec.describe Pgbus::Process::NotifyListener do
 
     it "scrubs a connection built but not yet published" do
       listener.start
-      in_window.pop
+      await(in_window)
 
       listener.close_inherited_socket!
 
@@ -243,7 +249,7 @@ RSpec.describe Pgbus::Process::NotifyListener do
 
     it "is not connected? until the connection is published" do
       listener.start
-      in_window.pop
+      await(in_window)
 
       expect(listener.connected?).to be false
     end
@@ -259,8 +265,14 @@ RSpec.describe Pgbus::Process::NotifyListener do
       let(:gate) { Pgbus::Process::ForkGate.new(logger: logger) }
 
       it "holds the gate from build_connection until the connection is published" do
+        held_in_build = []
+        allow(listener).to receive(:build_connection) do
+          held_in_build << gate.held?
+          fake_pg
+        end
         listener.start
-        in_window.pop
+        await(in_window)
+        expect(held_in_build).to eq([true])
         expect(gate.held?).to be true
 
         leave_window << :go
@@ -273,21 +285,23 @@ RSpec.describe Pgbus::Process::NotifyListener do
         second_pg = fake_pg.class.new
         allow(second_pg).to receive(:socket_io).and_return(socket_io)
         builds = [fake_pg, second_pg]
-        allow(listener).to receive(:build_connection) { builds.shift }
+        held_in_build = []
+        allow(listener).to receive(:build_connection) { builds.shift.tap { held_in_build << gate.held? } }
         listener.start
-        in_window.pop
+        await(in_window)
         leave_window << :go
         fake_pg.push_timeout
         wait_until { listener.connected? && !gate.held? }
 
         fake_pg.push_error(PG::Error.new("connection reset"))
-        in_window.pop
+        await(in_window)
         expect(gate.held?).to be true
         expect(listener.connected?).to be false
 
         leave_window << :go
         second_pg.push_timeout
         wait_until { listener.connected? && !gate.held? }
+        expect(held_in_build).to eq([true, true])
       end
     end
   end
@@ -297,7 +311,7 @@ RSpec.describe Pgbus::Process::NotifyListener do
       .and_raise(Pgbus::Process::ReplicaConnectionError.new("on a replica"))
 
     listener.start
-    wait_until { !listener.running? }
+    wait_until { !listener.running? && fake_pg.close_count == 1 }
 
     expect(fake_pg.close_count).to eq(1)
   end

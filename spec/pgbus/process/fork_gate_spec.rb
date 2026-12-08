@@ -12,19 +12,27 @@ RSpec.describe Pgbus::Process::ForkGate do
   let(:wait_seconds) { 5 }
   let(:logger) { instance_double(Logger, warn: nil) }
 
+  # Bounded handoff: a thread that dies before signalling fails the example
+  # instead of hanging the suite.
+  def await(queue, what)
+    queue.pop(timeout: 5) || raise("timed out waiting for #{what}")
+  end
+
   it "runs the fork block once the holder releases the gate" do
     events = Queue.new
+    holding = Queue.new
     holder = Thread.new do # rubocop:disable ThreadSafety/NewThread -- joined below
       gate.hold do
         events << :held
+        holding << true
         sleep 0.3
         events << :released
       end
     end
-    sleep 0.05 until events.size.positive?
+    await(holding, "the holder to take the gate")
 
     gate.around_fork { events << :fork }
-    holder.join
+    holder.join(5)
 
     expect(Array.new(events.size) { events.pop }).to eq(%i[held released fork])
   end
@@ -34,10 +42,14 @@ RSpec.describe Pgbus::Process::ForkGate do
     holder = nil
     gate.around_fork do
       holder = Thread.new { gate.hold { events << :held } } # rubocop:disable ThreadSafety/NewThread -- joined below
-      sleep 0.2
+      # Wait until the holder is parked on the gate's mutex, so the example
+      # exercises contention rather than a holder that has not started yet.
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+      sleep 0.01 until holder.status == "sleep" || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      expect(holder.status).to eq("sleep")
       events << :forked
     end
-    holder.join
+    holder.join(5)
 
     expect(Array.new(events.size) { events.pop }).to eq(%i[forked held])
   end
@@ -47,13 +59,19 @@ RSpec.describe Pgbus::Process::ForkGate do
 
     it "forks anyway and logs a warning" do
       release = Queue.new
-      holder = Thread.new { gate.hold { release.pop } } # rubocop:disable ThreadSafety/NewThread -- joined below
-      sleep 0.05 until gate.held?
+      holding = Queue.new
+      holder = Thread.new do # rubocop:disable ThreadSafety/NewThread -- joined below
+        gate.hold do
+          holding << true
+          release.pop(timeout: 5)
+        end
+      end
+      await(holding, "the holder to take the gate")
 
       forked = false
       gate.around_fork { forked = true }
       release << :go
-      holder.join
+      holder.join(5)
 
       expect(forked).to be true
       expect(logger).to have_received(:warn).with(no_args) do |&block|

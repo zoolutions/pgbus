@@ -134,7 +134,7 @@ RSpec.describe "Fork-inherited connections (integration)", :integration do
         define_method(:validate_primary!) do |conn|
           if open.first
             entered << conn.backend_pid
-            leave.pop
+            leave.pop(timeout: 30)
           end
           super(conn)
         end
@@ -142,6 +142,18 @@ RSpec.describe "Fork-inherited connections (integration)", :integration do
     end
 
     before { Pgbus::Process::PrimaryValidator.singleton_class.prepend(window_hook) }
+
+    def wait_for_child(pid, timeout: 30)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      until Process.waitpid(pid, Process::WNOHANG)
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          Process.kill("KILL", pid)
+          Process.wait(pid)
+          raise "child #{pid} did not exit within #{timeout}s"
+        end
+        sleep 0.05
+      end
+    end
 
     after do
       window_open[0] = false
@@ -151,14 +163,14 @@ RSpec.describe "Fork-inherited connections (integration)", :integration do
 
     it "leaves the LISTEN session alive when a child forks inside it" do
       listener.start
-      backend_pid = in_window.pop
+      backend_pid = in_window.pop(timeout: 30) || raise("timed out waiting for the listener's connect window")
 
       child = fork do
         listener.close_inherited_socket!
         GC.start
         exit!(0)
       end
-      Process.wait(child)
+      wait_for_child(child)
       leave_window << :go
 
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5

@@ -27,7 +27,7 @@ module Pgbus
       # (issue #708), so a boot-timeout line names the step it hung in. A
       # stage is written as its index + 1: the loop tick byte is "\0", and
       # only that byte checks a child in or feeds the stall check.
-      BOOT_STAGES = %i[forked setup_child_process load_rails_app bootstrap_queues build run].freeze
+      BOOT_STAGES = %i[forked setup_child_process load_rails_app load_schedule bootstrap_queues build run].freeze
       LIVENESS_TICK_BYTE = 0
 
       attr_reader :config
@@ -501,6 +501,7 @@ module Pgbus
           setup_child_process
           boot_stage(stage_writer, :load_rails_app)
           load_rails_app
+          boot_stage(stage_writer, :load_schedule)
           load_recurring_config if config.recurring_enabled
           load_deploy_tasks_config if config.deploy_tasks_enabled
           boot_stage(stage_writer, :bootstrap_queues)

@@ -327,12 +327,13 @@ RSpec.describe Pgbus::Process::Supervisor do
   # Issue #493: the Processes page states the supervisor's uptime.
   describe "start_heartbeat (private)" do
     it "registers its pid, hostname and start time" do
-      described_class.new.send(:start_heartbeat)
+      gate = Pgbus::Process::ForkGate.new
+      described_class.new(fork_gate: gate).send(:start_heartbeat)
 
       expect(Pgbus::Process::Heartbeat).to have_received(:new).with(
         kind: "supervisor",
         config: kind_of(Pgbus::Configuration),
-        fork_gate: kind_of(Pgbus::Process::ForkGate),
+        fork_gate: be(gate),
         metadata: { pid: Process.pid, hostname: Socket.gethostname, started_at: a_value_within(5).of(Time.now.to_f) }
       )
     end
@@ -582,17 +583,19 @@ RSpec.describe Pgbus::Process::Supervisor do
         order << :fork
         nil
       end
+      holding = Queue.new
       holder = Thread.new do # rubocop:disable ThreadSafety/NewThread -- joined below
         gate.hold do
           order << :held
+          holding << true
           sleep 0.2
           order << :let_go
         end
       end
-      sleep 0.01 until gate.held?
+      holding.pop(timeout: 5) || raise("timed out waiting for the holder to take the gate")
 
       supervisor.send(:fork_dispatcher)
-      holder.join
+      holder.join(5)
 
       expect(Array.new(order.size) { order.pop }).to eq(%i[held let_go fork])
     end

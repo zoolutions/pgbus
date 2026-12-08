@@ -63,13 +63,17 @@ reaped, so none stays checked out by a dead job.
   mutated in place (`StreamQueue.all_names`, the streamer `Registry`'s
   per-stream and all-connection snapshots), so a caller iterating one can
   never see it change.
-- **No fork inside a supervisor thread's database call** (issue #708). `fork()`
-  copies only the calling thread, so a fork during another thread's connect,
-  TLS handshake or query hands the child a lock or a half-built connection that
-  thread owned. The hub listener (connect to publish, each reconnect attempt,
-  never its backoff sleep) and the supervisor's heartbeat (each write) hold the
-  supervisor's `Process::ForkGate`; every `fork_*` forks inside it, waiting at
-  most 15 s before it logs and forks anyway. Lock order is always the gate, then
+- **No fork inside a supervisor thread's connect or heartbeat write**, within a
+  bounded wait (issue #708). `fork()` copies only the calling thread, so a fork
+  during another thread's connect, TLS handshake or query hands the child a lock
+  or a half-built connection that thread owned. The hub listener (connect to
+  publish, each reconnect attempt, never its backoff sleep) and the supervisor's
+  heartbeat (each write) hold the supervisor's `Process::ForkGate`; every
+  `fork_*` forks inside it, waiting at most 15 s before it logs and forks
+  anyway. The listener's published connection (LISTEN, `wait_for_notify`, the
+  health check) runs outside the gate: holding it there would stall every fork
+  for a health-check cycle, and the child scrubs that connection with
+  `close_inherited_socket!`. Lock order is always the gate, then
   the heartbeat's own mutex.
 - **Idempotent schema probes** (does this table or column exist yet?) may race:
   both callers store the same answer. Their inline disables say so.

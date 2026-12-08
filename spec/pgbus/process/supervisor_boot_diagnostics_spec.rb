@@ -18,6 +18,8 @@ RSpec.describe Pgbus::Process::Supervisor do
   let!(:original_logger) { config.logger }
   let!(:original_boot_timeout) { config.boot_timeout }
   let!(:original_ttin) { trap("TTIN", "DEFAULT") }
+  # What wait_for_log has read off the pipe while the child was alive.
+  let(:log_seen) { +"" }
 
   # The logger sits on $stdout itself, as Logger.new($stdout) does in a
   # container: the fix flushes $stdout, so output matchers cannot stand in.
@@ -72,7 +74,22 @@ RSpec.describe Pgbus::Process::Supervisor do
   def log_output
     $stdout = original_stdout
     log_writer.close
-    log_reader.read
+    log_seen + log_reader.read
+  end
+
+  # Read the log pipe while the child is still alive, until the block holds
+  # for what has arrived so far; fail the example rather than hang.
+  def wait_for_log(what, timeout: 10)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    until yield(log_seen)
+      raise "timed out waiting for #{what} in the log" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      begin
+        log_seen << log_reader.read_nonblock(65_536)
+      rescue IO::WaitReadable
+        log_reader.wait_readable(0.05)
+      end
+    end
   end
   # rubocop:enable RSpec/ExpectOutput
 
@@ -97,6 +114,17 @@ RSpec.describe Pgbus::Process::Supervisor do
     supervisor.send(:restore_signals)
   end
 
+  it "names the scheduler's schedule load as its own boot stage" do
+    allow(supervisor).to receive(:load_rails_app)
+    allow(supervisor).to receive(:load_recurring_config) { sleep 60 }
+    allow(config).to receive(:recurring_enabled).and_return(true)
+    supervisor.send(:fork_scheduler)
+
+    wait_for_stage(:load_schedule)
+
+    expect(supervisor.forks.dig(child_pid, :boot_stage)).to eq(:load_schedule)
+  end
+
   it "dumps instead of stopping a child that gets TTIN before setup_child_process" do
     allow(supervisor).to receive(:restore_signals) { sleep 60 }
     supervisor.send(:setup_signals)
@@ -104,7 +132,7 @@ RSpec.describe Pgbus::Process::Supervisor do
     wait_for_stage(:forked)
 
     Process.kill("TTIN", child_pid)
-    sleep 1
+    wait_for_log("the complete thread dump") { |output| complete_dump?(output, child_pid) }
 
     expect(Process.waitpid(child_pid, Process::WNOHANG | Process::WUNTRACED)).to be_nil
     Process.kill("KILL", child_pid)

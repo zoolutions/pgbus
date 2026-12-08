@@ -81,6 +81,7 @@ RSpec.describe Pgbus do
       described_class.reset_client!
 
       expect(client).to have_received(:discard_inherited_connections!)
+      expect(described_class.instance_variable_get(:@client)).to be_nil
     end
 
     it "only drops a client this process built" do

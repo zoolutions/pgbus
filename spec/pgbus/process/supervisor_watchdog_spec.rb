@@ -600,9 +600,13 @@ RSpec.describe Pgbus::Process::Supervisor do
 
       # Issue #708: a worker slow in eager_load! must not look like a running
       # loop, or the stall check would kill it before boot_timeout.
+      def stage_byte(stage)
+        described_class::BOOT_STAGES.index(stage) + 1
+      end
+
       it "records boot stage bytes without checking the worker in or arming the stall check" do
         reader, writer = IO.pipe
-        writer.write([1, 2, 3].pack("C*"))
+        writer.write(%i[forked setup_child_process load_rails_app].map { |stage| stage_byte(stage) }.pack("C*"))
         supervisor.forks = {
           1001 => { type: :worker, liveness_reader: reader,
                     last_pipe_tick_at: 0.0, pipe_seen: false, checked_in: false }
@@ -620,7 +624,7 @@ RSpec.describe Pgbus::Process::Supervisor do
 
       it "checks a worker in on a tick that follows its boot stages" do
         reader, writer = IO.pipe
-        writer.write([6, 0].pack("C*"))
+        writer.write([stage_byte(:run), 0].pack("C*"))
         supervisor.forks = {
           1001 => { type: :worker, liveness_reader: reader,
                     last_pipe_tick_at: 0.0, pipe_seen: false, checked_in: false }

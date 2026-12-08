@@ -39,7 +39,8 @@ module Pgbus
       RETRY_MAX_SECONDS = 300
 
       # fork_gate: the supervisor's ForkGate (issue #708), handed to the
-      # default listener so the supervisor never forks inside its connect.
+      # default listener so a fork waits for its connect, up to the gate's
+      # bounded wait.
       def initialize(config:, listener_factory: nil, clock: nil, logger: Pgbus.logger, fork_gate: nil)
         @config = config
         @logger = logger
