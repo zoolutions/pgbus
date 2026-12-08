@@ -1,0 +1,43 @@
+spec/integration/fork_inherited_connections_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 137,146-157,166,173
+spec/pgbus/process/heartbeat_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 116-122,127-132
+lib/pgbus/process/supervisor.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 30,504
+lib/pgbus/process/notify_hub.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 42-43
+spec/pgbus/process/notify_listener_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 223-228,233,242,252,268-272,274-275,288-289,291,297,304,314
+docs/app/views/docs/pages/running_workers.rb
+  s_d5bdaa4ac12cad::t_99ef26854ea299 246-247,253-255,262
+spec/pgbus/process/supervisor_boot_diagnostics_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 21-22,77-92,117-127,135
+spec/pgbus/process/supervisor_watchdog_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 603-606,609,627
+spec/pgbus/process/fork_gate_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 15-20,23,27,32,35,45-49,52,62-69,74
+docs/concurrency.md
+  s_d5bdaa4ac12cad::t_99ef26854ea299 66-76
+spec/pgbus/process/supervisor_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 330-331,336,586,590,595,598
+spec/pgbus_spec.rb
+  s_d5bdaa4ac12cad::t_fb67523a3fe32e 84
+CHANGELOG.md
+  s_d5bdaa4ac12cad::t_99ef26854ea299 9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "e801cdf95ec866f20e600e23a5184ae649f44cf6",
+  "prompts": {},
+  "sessions": {
+    "s_d5bdaa4ac12cad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8d28d63f-d0c8-41f3-aa4a-b101a22041bc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
