@@ -34,9 +34,13 @@ module Pgbus
       end
 
       # config: the owning process's configuration, for the app revision.
+      # fork_gate: the supervisor's ForkGate (issue #708), held around each
+      # beat's write so no fork lands inside the supervisor's query. nil in
+      # every child.
       def initialize(kind:, metadata: {}, on_beat: nil, loop_tick_supplier: nil, metadata_supplier: nil,
-                     config: Pgbus.configuration)
+                     config: Pgbus.configuration, fork_gate: nil)
         @kind = kind
+        @fork_gate = fork_gate
         # Every kind's row carries the app revision from its first
         # registration on, nil included: the deploy-task rollover gate reads
         # it (issue #536), and beat_metadata dups this hash so it survives.
@@ -74,7 +78,7 @@ module Pgbus
         updates = { last_heartbeat_at: Time.current }
         metadata = beat_metadata
         updates[:metadata] = metadata unless metadata.nil?
-        @mutex.synchronize { write_beat(updates) }
+        gated { @mutex.synchronize { write_beat(updates) } }
       rescue StandardError => e
         Pgbus.logger.warn { "[Pgbus] Heartbeat failed: #{e.message}" }
       end
@@ -87,7 +91,11 @@ module Pgbus
       def retry_registration
         return unless @started
 
-        @mutex.synchronize { register_process unless @stopped }
+        gated { @mutex.synchronize { register_process unless @stopped } }
+      end
+
+      def gated(&)
+        @fork_gate ? @fork_gate.hold(&) : yield
       end
 
       # Build the metadata hash to persist on this beat. Returns nil when no

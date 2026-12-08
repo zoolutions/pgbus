@@ -239,7 +239,14 @@ module Pgbus
     # orphaned, its connections never closed). Not built at boot: a Client
     # resolves connection options, which a rake db: task must not need.
     def client
-      @state_lock.synchronize { @client ||= Client.new(configuration) }
+      @state_lock.synchronize do
+        @client ||= begin
+          # The process that built it: reset_client! scrubs only a client a
+          # fork inherited (issue #708).
+          @client_pid = ::Process.pid
+          Client.new(configuration)
+        end
+      end
     end
 
     # Entry point for the streams subsystem — `Pgbus.stream(name).broadcast(html)`
@@ -389,11 +396,34 @@ module Pgbus
     # Cached streams hold the client they were built with, so they go too.
     # (@state_lock itself is safe to take in the child: Ruby abandons a Mutex
     # whose owning thread did not survive the fork.)
+    #
+    # A client this process inherited from its parent has its pooled
+    # connections' sockets repointed at /dev/null first (issue #708), so the
+    # PQfinish its GC eventually runs cannot Terminate the parent's sessions.
     def reset_client!
-      @state_lock.synchronize do
+      inherited = @state_lock.synchronize do
+        previous = @client
         @client = nil
         @stream_cache = Concurrent::Map.new
+        previous if previous && @client_pid && @client_pid != ::Process.pid
       end
+      inherited&.discard_inherited_connections!
+    end
+
+    # The supervisor calls this before every fork (issue #708): the child
+    # must inherit no idle pooled connection, or connection_pool's after-fork
+    # hook PQfinishes it there, over the socket the parent still uses. A
+    # dedicated client closes its pools cleanly and reconnects on next use. A
+    # client on ActiveRecord's connection (Proc connection_options) only lets
+    # go of it, never closing a socket it does not own, and is dropped: its
+    # pool would refuse the same connection a second time.
+    def release_client_connections_for_fork!
+      client = @state_lock.synchronize { @client }
+      return unless client
+      return client.reload unless client.shared_connection?
+
+      client.release_shared_connection!
+      reset_client!
     end
 
     def logger
@@ -432,6 +462,7 @@ module Pgbus
   @state_lock = Mutex.new
   @stopping = false
   @client = nil
+  @client_pid = nil
   @stream_cache = Concurrent::Map.new
   @loader = build_loader
   @loader.setup

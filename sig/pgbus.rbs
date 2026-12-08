@@ -131,6 +131,7 @@ module Pgbus
   def self.signal: (Symbol | String name, ?String? payload) -> nil
   def self.reset!: () -> void
   def self.reset_client!: () -> void
+  def self.release_client_connections_for_fork!: () -> untyped
   def self.stopping: () -> bool
   def self.stopping=: (boolish value) -> bool
   def self.logger: () -> untyped

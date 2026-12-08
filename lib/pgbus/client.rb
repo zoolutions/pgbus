@@ -1215,7 +1215,34 @@ module Pgbus
       true
     end
 
+    # Shared-AR path, before a fork (issue #708): drop the pool's reference
+    # to ActiveRecord's connection without closing it, so connection_pool's
+    # after-fork hook in the child finds nothing to close. The client is
+    # discarded afterwards (Pgbus.release_client_connections_for_fork!).
+    def release_shared_connection!
+      synchronized { @pgmq.connection.pool.reload { |_conn| nil } }
+    end
+
+    # Inside a forked child only, on the client inherited from the parent
+    # (Pgbus.reset_client!, issue #708): repoint every idle pooled
+    # connection's socket at /dev/null and let the pools forget them, so the
+    # PQfinish their GC runs writes nowhere (the PostgreSQLAdapter#discard!
+    # idiom). Never takes @pgmq_mutex, whose state is undefined after a fork.
+    def discard_inherited_connections!
+      [@pgmq, @streams_pool.current.pgmq].uniq.each do |pgmq|
+        pgmq.connection.pool.reload { |conn| discard_inherited_socket(conn) }
+      end
+    end
+
     private
+
+    def discard_inherited_socket(conn)
+      conn.socket_io.reopen(IO::NULL) if conn.respond_to?(:socket_io) && !conn.finished?
+    rescue StandardError => e
+      Pgbus.logger.warn do
+        "[Pgbus::Client] inherited socket cleanup failed: #{e.class}: #{e.message}"
+      end
+    end
 
     # Human-readable label for which config knob supplied the connection
     # options, mirroring Configuration#connection_options' precedence. Used in

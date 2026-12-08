@@ -38,9 +38,12 @@ module Pgbus
       RETRY_BASE_SECONDS = 5
       RETRY_MAX_SECONDS = 300
 
-      def initialize(config:, listener_factory: nil, clock: nil, logger: Pgbus.logger)
+      # fork_gate: the supervisor's ForkGate (issue #708), handed to the
+      # default listener so the supervisor never forks inside its connect.
+      def initialize(config:, listener_factory: nil, clock: nil, logger: Pgbus.logger, fork_gate: nil)
         @config = config
         @logger = logger
+        @fork_gate = fork_gate
         @clock = clock || -> { ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) }
         @listener_factory = listener_factory || default_listener_factory
         @table_mutex = Mutex.new
@@ -134,7 +137,8 @@ module Pgbus
             on_wake: on_wake,
             connection_options: config.worker_notify_connection_options,
             health_check_ms: (config.polling_interval * 1000).to_i.clamp(250, 5_000),
-            logger: @logger
+            logger: @logger,
+            fork_gate: @fork_gate
           )
         end
       end

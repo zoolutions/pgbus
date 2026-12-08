@@ -46,8 +46,12 @@ module Pgbus
       # private ivars. All default to the empty/false values production always
       # starts from.
       def initialize(config: Pgbus.configuration, forks: {}, shutting_down: false,
-                     pending_restarts: [], last_watchdog_at: nil, notify_hub: nil, proc_root: "/proc")
+                     pending_restarts: [], last_watchdog_at: nil, notify_hub: nil, proc_root: "/proc",
+                     fork_gate: ForkGate.new)
         @config = config
+        # Held by the hub listener and the heartbeat around their database
+        # calls; every fork_* forks inside it (issue #708).
+        @fork_gate = fork_gate
         # Where the watchdog reads a hung child's kernel state (Linux only;
         # injectable so the spec runs on any host).
         @proc_root = proc_root
@@ -348,7 +352,7 @@ module Pgbus
         wake_reader, wake_writer = IO.pipe if @notify_hub
 
         spawned_wall_at = Time.current
-        pid = fork do
+        pid = gated_fork do
           boot_stage(liveness_writer, :forked)
           # Child owns the liveness writer + wake reader; close this fork's
           # own copies of the parent-side ends. Sibling pipe ends and the
@@ -435,7 +439,7 @@ module Pgbus
         note_intended_child
         stage_reader, stage_writer = IO.pipe
         spawned_wall_at = Time.current
-        pid = fork do
+        pid = gated_fork do
           boot_stage(stage_writer, :forked)
           stage_reader.close
           restore_signals
@@ -489,7 +493,7 @@ module Pgbus
         note_intended_child
         stage_reader, stage_writer = IO.pipe
         spawned_wall_at = Time.current
-        pid = fork do
+        pid = gated_fork do
           boot_stage(stage_writer, :forked)
           stage_reader.close
           restore_signals
@@ -600,7 +604,7 @@ module Pgbus
         wake_reader, wake_writer = IO.pipe if @notify_hub
 
         spawned_wall_at = Time.current
-        pid = fork do
+        pid = gated_fork do
           boot_stage(liveness_writer, :forked)
           # Child owns the liveness writer + wake reader; close this fork's
           # own copies of the parent-side ends (see fork_worker).
@@ -673,7 +677,7 @@ module Pgbus
         note_intended_child
         stage_reader, stage_writer = IO.pipe
         spawned_wall_at = Time.current
-        pid = fork do
+        pid = gated_fork do
           boot_stage(stage_writer, :forked)
           stage_reader.close
           restore_signals
@@ -694,6 +698,24 @@ module Pgbus
         close_pipe(stage_reader)
         close_pipe(stage_writer)
         ErrorReporter.report(e, { action: "fork_outbox_poller" })
+      end
+
+      # Every child is forked here (issue #708): inside the fork gate, so no
+      # supervisor thread is mid-connect or mid-query, and with the parent's
+      # pgmq pools emptied first, so the child inherits no live pooled
+      # connection for connection_pool's after-fork hook (or its own GC) to
+      # PQfinish on the parent's socket.
+      def gated_fork(&block)
+        @fork_gate.around_fork do
+          release_client_connections
+          fork(&block)
+        end
+      end
+
+      def release_client_connections
+        Pgbus.release_client_connections_for_fork!
+      rescue StandardError => e
+        Pgbus.logger.warn { "[Pgbus] releasing pgmq connections before fork failed: #{e.class}: #{e.message}" }
       end
 
       def monitor_loop
@@ -1182,6 +1204,7 @@ module Pgbus
         @heartbeat = Heartbeat.new(
           kind: "supervisor",
           config: @config,
+          fork_gate: @fork_gate,
           metadata: { pid: ::Process.pid, hostname: Socket.gethostname, started_at: Time.now.to_f }
         )
         @heartbeat.start
@@ -1243,7 +1266,7 @@ module Pgbus
         return unless config.worker_notify_scope == :supervisor
         return unless config.role_enabled?(:workers) || config.role_enabled?(:consumers)
 
-        hub = NotifyHub.new(config: config)
+        hub = NotifyHub.new(config: config, fork_gate: @fork_gate)
         hub.start
         @notify_hub = hub
       rescue StandardError => e
