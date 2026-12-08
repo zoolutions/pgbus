@@ -1,0 +1,19 @@
+spec/integration/fork_inherited_connections_spec.rb
+  s_d5bdaa4ac12cad::t_d8fff9371c900c 87-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "c2638c574f588b845642aa7c7fea253f8e94fac3",
+  "prompts": {},
+  "sessions": {
+    "s_d5bdaa4ac12cad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8d28d63f-d0c8-41f3-aa4a-b101a22041bc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
