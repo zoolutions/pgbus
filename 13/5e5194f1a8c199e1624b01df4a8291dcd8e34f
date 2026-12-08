@@ -1,0 +1,9 @@
+CHANGELOG.md
+  ai_agent 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "135e5194f1a8c199e1624b01df4a8291dcd8e34f",
+  "prompts": {}
+}
