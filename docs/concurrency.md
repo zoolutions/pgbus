@@ -30,7 +30,9 @@ stops the thread.
 | | notify listener (fork scope) or wake pipe watcher (supervisor scope) | `Process::NotifyListener` / `Process::WakePipe`; `stop` joins it |
 | | process heartbeat (`Concurrent::TimerTask`) | `Process::Heartbeat`; `stop` shuts the timer down (a beat in flight finishes on its own) |
 | Supervisor | the notify hub's one listener (supervisor scope: one LISTEN connection per host, forks are woken over pipes) | `Process::NotifyHub`; `stop` joins it |
+| | process heartbeat (`Concurrent::TimerTask`) | `Process::Heartbeat`; `stop` shuts the timer down |
 | | health server accept loop | `Web::HealthServer`; `stop` joins it, then kills it if it hangs |
+| Supervisor and its children | a short-lived thread per `TTIN`, logging the thread dump the trap snapshotted (the trap cannot take the logger's lock) and flushing the log devices | `Process::Supervisor#install_thread_dump_trap`; ends when the dump is written |
 | Web (streams) | LISTEN thread (parked in `IO.select` on its PG socket and a wake pipe; the PG connection is listener-thread-only, while callers hand LISTEN/UNLISTEN commands over through a queue, get their ack through a per-call queue, and signal the thread through the pipe, which `stop` uses too after clearing `@running`), dispatcher, heartbeat, peer-close watcher, outbound pump writers | `Web::Streamer::Instance`, built once per process under `Streamer`'s lock; `shutdown!` stops them and joins each within a budget, logging any still running past it. The heartbeat passes `streams_fanout_write_deadline_ms` (250 ms) to each socket write, as the dispatcher's fan-out does; it bounds the write once the heartbeat holds the connection's mutex, and a concurrent dispatcher or pump write on that connection can delay its turn beyond 250 ms |
 | | hub client reader (Puma cluster mode) | `Web::Streamer::HubClient`; ends with its socket |
 | Puma master | hub accept / fanout / status loops, one reader and writer per worker | `Web::Streamer::MasterHub`; `stop` joins the three hub loops and closes the worker sockets, which ends their readers and writers |
@@ -61,6 +63,18 @@ reaped, so none stays checked out by a dead job.
   mutated in place (`StreamQueue.all_names`, the streamer `Registry`'s
   per-stream and all-connection snapshots), so a caller iterating one can
   never see it change.
+- **No fork inside a supervisor thread's connect or heartbeat write**, within a
+  bounded wait (issue #708). `fork()` copies only the calling thread, so a fork
+  during another thread's connect, TLS handshake or query hands the child a lock
+  or a half-built connection that thread owned. The hub listener (connect to
+  publish, each reconnect attempt, never its backoff sleep) and the supervisor's
+  heartbeat (each write) hold the supervisor's `Process::ForkGate`; every
+  `fork_*` forks inside it, waiting at most 15 s before it logs and forks
+  anyway. The listener's published connection (LISTEN, `wait_for_notify`, the
+  health check) runs outside the gate: holding it there would stall every fork
+  for a health-check cycle, and the child scrubs that connection with
+  `close_inherited_socket!`. Lock order is always the gate, then
+  the heartbeat's own mutex.
 - **Idempotent schema probes** (does this table or column exist yet?) may race:
   both callers store the same answer. Their inline disables say so.
 

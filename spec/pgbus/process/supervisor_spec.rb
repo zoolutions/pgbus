@@ -327,11 +327,13 @@ RSpec.describe Pgbus::Process::Supervisor do
   # Issue #493: the Processes page states the supervisor's uptime.
   describe "start_heartbeat (private)" do
     it "registers its pid, hostname and start time" do
-      described_class.new.send(:start_heartbeat)
+      gate = Pgbus::Process::ForkGate.new
+      described_class.new(fork_gate: gate).send(:start_heartbeat)
 
       expect(Pgbus::Process::Heartbeat).to have_received(:new).with(
         kind: "supervisor",
         config: kind_of(Pgbus::Configuration),
+        fork_gate: be(gate),
         metadata: { pid: Process.pid, hostname: Socket.gethostname, started_at: a_value_within(5).of(Time.now.to_f) }
       )
     end
@@ -542,6 +544,68 @@ RSpec.describe Pgbus::Process::Supervisor do
         expect(Pgbus::Process::Worker).to have_received(:new)
           .with(hash_including(recycle_limits: { max_memory_mb: 1_536, max_worker_lifetime: 600 }))
       end
+    end
+  end
+
+  # Issue #708: every fork waits for supervisor threads to leave their
+  # connect/query (the fork gate) and empties the parent's pgmq pools first.
+  describe "forking through the fork gate" do
+    let(:gate) { Pgbus::Process::ForkGate.new }
+    let(:supervisor) { described_class.new(fork_gate: gate) }
+    let(:events) { [] }
+
+    before do
+      allow(Pgbus).to receive(:release_client_connections_for_fork!) { events << [:release, gate.held?] }
+      allow(supervisor).to receive(:fork) do
+        events << [:fork, gate.held?]
+        nil
+      end
+    end
+
+    {
+      fork_worker: ->(sup) { sup.send(:fork_worker, { queues: ["default"] }, slot: 0) },
+      fork_consumer: ->(sup) { sup.send(:fork_consumer, { topics: ["orders.*"] }, slot: 0) },
+      fork_dispatcher: ->(sup) { sup.send(:fork_dispatcher) },
+      fork_scheduler: ->(sup) { sup.send(:fork_scheduler) },
+      fork_outbox_poller: ->(sup) { sup.send(:fork_outbox_poller) }
+    }.each do |method, call|
+      it "#{method} releases the pgmq connections and forks inside the gate" do
+        call.call(supervisor)
+
+        expect(events).to eq([[:release, true], [:fork, true]])
+        expect(gate.held?).to be false
+      end
+    end
+
+    it "forks only after a supervisor thread holding the gate lets go" do
+      order = Queue.new
+      allow(supervisor).to receive(:fork) do
+        order << :fork
+        nil
+      end
+      holding = Queue.new
+      holder = Thread.new do # rubocop:disable ThreadSafety/NewThread -- joined below
+        gate.hold do
+          order << :held
+          holding << true
+          sleep 0.2
+          order << :let_go
+        end
+      end
+      holding.pop(timeout: 5) || raise("timed out waiting for the holder to take the gate")
+
+      supervisor.send(:fork_dispatcher)
+      expect(holder.join(5)).to eq(holder)
+
+      expect(Array.new(order.size) { order.pop }).to eq(%i[held let_go fork])
+    end
+
+    it "still forks when releasing the connections fails" do
+      allow(Pgbus).to receive(:release_client_connections_for_fork!).and_raise(StandardError, "gone")
+
+      supervisor.send(:fork_dispatcher)
+
+      expect(events).to eq([[:fork, true]])
     end
   end
 

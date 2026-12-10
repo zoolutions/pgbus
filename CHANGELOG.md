@@ -6,7 +6,12 @@
 
 ### Fixed
 
+- **A forked child no longer ends the supervisor's database sessions** (#708). connection_pool's after-fork hook closed every idle connection of the supervisor's pgmq pools in each child, and each close sent a libpq Terminate (over TLS, a close_notify) on the socket the parent still used. The supervisor now empties those pools before every fork: a dedicated client closes them cleanly and reconnects on next use, and a client on ActiveRecord's connection lets go of it without closing it. A client a child inherits has its pooled sockets repointed at `/dev/null` before it is dropped, so its GC writes nowhere. The hub listener's new connection is now visible to the child's cleanup as soon as it is built, so a fork during its primary check or delivery probe no longer kills the hub's LISTEN session. The hub listener and the supervisor's heartbeat hold a fork gate around their connect and query, and each fork waits up to 15 seconds for it, so a fork lands inside a supervisor thread's connect or heartbeat write only when that call overruns the wait (the fork then goes ahead with a warning).
+- **A boot-hung child's thread dump reaches the log** (#708). The watchdog's `TTIN` dump went to an unsynced piped `$stdout`, and the SIGKILL 2 seconds later threw the buffer away. The dump now flushes `$stdout`, `$stderr` and the logger's own device. The supervisor traps `TTIN` itself, so a child has the handler from its first instruction and is no longer stopped by a `TTIN` that arrives before its setup. The dump is best effort: one that does not finish within the 2-second grace is cut off by the SIGKILL. Children report each boot step on their liveness pipe (the dispatcher, scheduler and outbox poller get one for this; the scheduler's schedule load is a step of its own), the `boot timeout` line names the last one (`last boot stage=load_rails_app`), and on Linux it adds the child's `/proc` state and wchan.
+
 ### Security
+
+- **websocket-driver 0.9.2 (was 0.9.1) and rack 3.2.9 (was 3.2.8)** in the development, Rails 7.1 and docs lockfiles, for the advisories `bundle-audit` reports against them: websocket-driver GHSA-xr87-hm5c-qpwp (CVE-2026-144294) and GHSA-q3c8-h5pg-2836 (CVE-2026-144293), both memory exhaustion; rack GHSA-58mf-c3jj-277p, GHSA-frgv-948x-h96g and GHSA-r243-pfwh-7rpx, all in the multipart parser. The gemspec pins neither.
 
 ## [1.2.1] - 2026-11-30
 

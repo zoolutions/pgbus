@@ -64,6 +64,69 @@ RSpec.describe Pgbus do
     end
   end
 
+  # Issue #708: an inherited client's sockets are repointed at /dev/null
+  # before it is dropped; a client this process built is only dropped.
+  describe ".reset_client! after a fork" do
+    let(:client) { instance_double(Pgbus::Client, discard_inherited_connections!: nil) }
+
+    after do
+      described_class.instance_variable_set(:@client_pid, Process.pid)
+      described_class.reset_client!
+    end
+
+    it "scrubs a client built by another process" do
+      described_class.instance_variable_set(:@client, client)
+      described_class.instance_variable_set(:@client_pid, Process.pid + 1)
+
+      described_class.reset_client!
+
+      expect(client).to have_received(:discard_inherited_connections!)
+      expect(described_class.instance_variable_get(:@client)).to be_nil
+    end
+
+    it "only drops a client this process built" do
+      described_class.instance_variable_set(:@client, client)
+      described_class.instance_variable_set(:@client_pid, Process.pid)
+
+      described_class.reset_client!
+
+      expect(client).not_to have_received(:discard_inherited_connections!)
+      expect(described_class.instance_variable_get(:@client)).to be_nil
+    end
+  end
+
+  describe ".release_client_connections_for_fork! (issue #708)" do
+    before { described_class.instance_variable_set(:@client_pid, Process.pid) }
+    after { described_class.reset_client! }
+
+    it "does nothing when no client was built" do
+      described_class.reset_client!
+
+      expect { described_class.release_client_connections_for_fork! }.not_to raise_error
+      expect(described_class.instance_variable_get(:@client)).to be_nil
+    end
+
+    it "closes a dedicated client's pools cleanly and keeps the client" do
+      client = instance_double(Pgbus::Client, shared_connection?: false, reload: true)
+      described_class.instance_variable_set(:@client, client)
+
+      described_class.release_client_connections_for_fork!
+
+      expect(client).to have_received(:reload)
+      expect(described_class.instance_variable_get(:@client)).to be(client)
+    end
+
+    it "lets a shared-AR client go of ActiveRecord's connection and drops it" do
+      client = instance_double(Pgbus::Client, shared_connection?: true, release_shared_connection!: nil)
+      described_class.instance_variable_set(:@client, client)
+
+      described_class.release_client_connections_for_fork!
+
+      expect(client).to have_received(:release_shared_connection!)
+      expect(described_class.instance_variable_get(:@client)).to be_nil
+    end
+  end
+
   describe ".stream_name_budget (issue #334)" do
     it "returns the max stream-name length: pgmq budget minus the queue prefix" do
       # A stream name becomes the physical queue `#{queue_prefix}_<name>`, so the

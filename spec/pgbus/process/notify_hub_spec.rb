@@ -331,4 +331,14 @@ RSpec.describe Pgbus::Process::NotifyHub do
       writer.close
     end
   end
+
+  describe "the default listener (issue #708)" do
+    it "hands the supervisor's fork gate to the listener it builds" do
+      gate = Pgbus::Process::ForkGate.new
+      allow(Pgbus::Process::NotifyListener).to receive(:new).and_return(fake_listener)
+      described_class.new(config: config, logger: logger, fork_gate: gate).start
+
+      expect(Pgbus::Process::NotifyListener).to have_received(:new).with(hash_including(fork_gate: gate))
+    end
+  end
 end

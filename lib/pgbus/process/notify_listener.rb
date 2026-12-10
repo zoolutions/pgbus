@@ -56,9 +56,14 @@ module Pgbus
       # thread. See #stop_join_timeout.
       STOP_JOIN_GRACE_SECONDS = 5
 
+      # fork_gate: the supervisor's ForkGate (issue #708), held from
+      # build_connection until the connection is published so no fork lands
+      # inside this thread's connect or TLS handshake. Only the hub's listener
+      # gets one; a fork-scope listener lives in a child that never forks.
       def initialize(physical_queues:, on_wake:, connection_options:,
-                     health_check_ms: 1000, logger: Pgbus.logger)
+                     health_check_ms: 1000, logger: Pgbus.logger, fork_gate: nil)
         @physical_queues = Array(physical_queues)
+        @fork_gate = fork_gate
         @on_wake = on_wake
         @connection_options = connection_options
         @health_check_ms = health_check_ms
@@ -72,6 +77,12 @@ module Pgbus
         @running = false
         @thread = nil
         @conn = nil
+        # A connection built but not yet published to @conn (issue #708): the
+        # primary check, the delivery probe or the re-LISTENs still run on it.
+        # Kept apart from @conn so connected? (the hub's health signal) stays
+        # false until the connection is usable, and readable here so a fork
+        # in that window can scrub it (#close_inherited_socket!).
+        @pending_conn = nil
         # Optimistic until the start-time self-probe runs: assume NOTIFY delivery
         # works so a not-yet-probed listener isn't mistaken for a pooler-deaf one.
         @delivering = true
@@ -172,14 +183,19 @@ module Pgbus
       # The listener thread does not exist in the child (fork copies only the
       # calling thread), so there is no concurrent owner and the single-owner
       # rule (#375) does not apply.
+      #
+      # A connection still in its connect window (@pending_conn, issue #708)
+      # gets the same treatment: the dead thread's local would otherwise be
+      # freed by the child's GC with the same Terminate.
       def close_inherited_socket!
-        conn = @state_mutex.synchronize do
-          c = @conn
+        conns = @state_mutex.synchronize do
+          c = [@conn, @pending_conn]
           @conn = nil
+          @pending_conn = nil
           @running = false
           c
         end
-        conn&.socket_io&.reopen(IO::NULL)
+        conns.compact.each { |conn| conn.socket_io&.reopen(IO::NULL) }
       rescue StandardError => e
         # Best-effort but never silent: the child keeps booting either way.
         # If this fails the child's GC-time PQfinish will hit the parent's
@@ -193,23 +209,7 @@ module Pgbus
       private
 
       def run_loop
-        conn = build_connection
-        # Reject a connection that landed on a read-only replica before doing
-        # anything else. After a failover, stale DNS can point this fresh
-        # connection at the demoted master; NOTIFY fires only on the primary,
-        # so we'd sit deaf forever. A replica here raises ReplicaConnectionError
-        # and the rescue below runs the fatal/ensure path (worker-level startup
-        # retry is a separate concern); a reconnect converges on the primary.
-        PrimaryValidator.validate_primary!(conn)
-        # One-shot delivery self-probe on the initial connection only. A pooler
-        # or replica that silently breaks LISTEN/NOTIFY is surfaced here with an
-        # actionable error; the listener still runs and degrades to polling.
-        # Reconnects skip the probe to stay cheap. Record the result so the
-        # owning worker can drop back to fast polling instead of the 15s NOTIFY
-        # ceiling when this connection can't actually deliver (issue #332).
-        delivering = NotifyProbe.probe_notify_delivery!(conn, logger: @logger)
-        @state_mutex.synchronize { @delivering = delivering }
-        @state_mutex.synchronize { @conn = conn }
+        with_fork_gate { connect_initial }
         drain_commands
 
         loop do
@@ -225,6 +225,8 @@ module Pgbus
         # degrades every worker to polling (issue #352).
         ErrorReporter.report(e, { action: "notify_listener_fatal" }) if running?
       ensure
+        # A connection rejected in its connect window (a replica at boot) was
+        # never published; close it too rather than leave it to GC (#708).
         # Clear @running so #start can spawn a fresh thread after a fatal exit
         # (e.g. build_connection raising at boot). Without this, the dead
         # thread's @running stays true and #start returns early forever.
@@ -240,14 +242,45 @@ module Pgbus
         # instant it flips. If teardown read @conn in a later critical section
         # it could pick up the NEW thread's connection and PQfinish it mid-use
         # — the same use-after-free, reached through restart instead of #stop.
-        conn = @state_mutex.synchronize do
+        conns = @state_mutex.synchronize do
           @running = false
           @listening_to.clear
-          c = @conn
+          c = [@conn, @pending_conn]
           @conn = nil
+          @pending_conn = nil
           c
         end
-        close_quietly(conn)
+        conns.each { |conn| close_quietly(conn) }
+      end
+
+      # Build, check and probe the first connection, then publish it. Run
+      # under the fork gate (issue #708).
+      def connect_initial
+        conn = build_connection
+        @state_mutex.synchronize { @pending_conn = conn }
+        # Reject a connection that landed on a read-only replica before doing
+        # anything else. After a failover, stale DNS can point this fresh
+        # connection at the demoted master; NOTIFY fires only on the primary,
+        # so we'd sit deaf forever. A replica here raises ReplicaConnectionError
+        # and run_loop's rescue runs the fatal/ensure path (worker-level startup
+        # retry is a separate concern); a reconnect converges on the primary.
+        PrimaryValidator.validate_primary!(conn)
+        # One-shot delivery self-probe on the initial connection only. A pooler
+        # or replica that silently breaks LISTEN/NOTIFY is surfaced here with an
+        # actionable error; the listener still runs and degrades to polling.
+        # Reconnects skip the probe to stay cheap. Record the result so the
+        # owning worker can drop back to fast polling instead of the 15s NOTIFY
+        # ceiling when this connection can't actually deliver (issue #332).
+        delivering = NotifyProbe.probe_notify_delivery!(conn, logger: @logger)
+        @state_mutex.synchronize do
+          @delivering = delivering
+          @conn = conn
+          @pending_conn = nil
+        end
+      end
+
+      def with_fork_gate(&)
+        @fork_gate ? @fork_gate.hold(&) : yield
       end
 
       def wait_once
@@ -328,31 +361,37 @@ module Pgbus
           return unless running?
 
           safe_close
-          new_conn = nil
-          begin
-            new_conn = build_connection
-            # Reject a replica before re-LISTENing. A fresh PG.connect re-resolves
-            # DNS, so backing off and retrying converges on the promoted master
-            # once DNS catches up after a failover.
-            PrimaryValidator.validate_primary!(new_conn)
-            channels.each { |channel| new_conn.exec(%(LISTEN "#{channel}")) }
-          rescue PG::Error, ReplicaConnectionError => e
-            # build_connection may have succeeded before a later LISTEN raised,
-            # or validate_primary! rejected a replica. Without this close, the
-            # partially-built conn is orphaned and the next retry just allocates
-            # another one — leaking PG connections on repeated failures.
-            close_quietly(new_conn)
-            ErrorReporter.report(e, { action: "notify_listener_reconnect" })
-            sleep RECONNECT_BACKOFF_SECONDS
-            next
-          end
+          # The gate covers one attempt, never the backoff sleep (issue #708).
+          return if with_fork_gate { reconnect_once(channels) }
 
-          @state_mutex.synchronize do
-            @conn = new_conn
-            @listening_to = Set.new(channels)
-          end
-          return
+          sleep RECONNECT_BACKOFF_SECONDS
         end
+      end
+
+      # One reconnect attempt: true once the new connection is published.
+      def reconnect_once(channels)
+        new_conn = build_connection
+        @state_mutex.synchronize { @pending_conn = new_conn }
+        # Reject a replica before re-LISTENing. A fresh PG.connect re-resolves
+        # DNS, so backing off and retrying converges on the promoted master
+        # once DNS catches up after a failover.
+        PrimaryValidator.validate_primary!(new_conn)
+        channels.each { |channel| new_conn.exec(%(LISTEN "#{channel}")) }
+        @state_mutex.synchronize do
+          @conn = new_conn
+          @pending_conn = nil
+          @listening_to = Set.new(channels)
+        end
+        true
+      rescue PG::Error, ReplicaConnectionError => e
+        # build_connection may have succeeded before a later LISTEN raised,
+        # or validate_primary! rejected a replica. Without this close, the
+        # partially-built conn is orphaned and the next retry just allocates
+        # another one — leaking PG connections on repeated failures.
+        @state_mutex.synchronize { @pending_conn = nil }
+        close_quietly(new_conn)
+        ErrorReporter.report(e, { action: "notify_listener_reconnect" })
+        false
       end
 
       # String/Hash go through DedicatedConnection so a :session-mode

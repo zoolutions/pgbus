@@ -211,6 +211,111 @@ RSpec.describe Pgbus::Process::NotifyListener do
     end
   end
 
+  # Issue #708 (D2): the connection exists from build_connection on, but
+  # @conn is published only after the primary check and the delivery probe. A
+  # fork in that window used to see @conn == nil, and the child's GC then
+  # PQfinished the parent's half-built LISTEN session.
+  describe "the connect window (issue #708)" do
+    let(:socket_io) { instance_double(IO, reopen: nil, close: nil) }
+    let(:in_window) { Queue.new }
+    let(:leave_window) { Queue.new }
+
+    # Bounded handoff: a listener that fails before the window fails the
+    # example instead of hanging the suite.
+    def await(queue)
+      queue.pop(timeout: 5) || raise("timed out waiting for the connect window")
+    end
+
+    before do
+      allow(fake_pg).to receive(:socket_io).and_return(socket_io)
+      allow(Pgbus::Process::PrimaryValidator).to receive(:validate_primary!) do |conn|
+        in_window << :entered
+        leave_window.pop(timeout: 5)
+        conn
+      end
+    end
+
+    after { leave_window << :go }
+
+    it "scrubs a connection built but not yet published" do
+      listener.start
+      await(in_window)
+
+      listener.close_inherited_socket!
+
+      expect(socket_io).to have_received(:reopen).with(IO::NULL)
+      expect(fake_pg.close_count).to eq(0)
+    end
+
+    it "is not connected? until the connection is published" do
+      listener.start
+      await(in_window)
+
+      expect(listener.connected?).to be false
+    end
+
+    context "with a fork gate" do
+      subject(:listener) do
+        described_class.new(
+          physical_queues: %w[pgbus_default], on_wake: ->(_channel) {}, connection_options: { dbname: "fake" },
+          health_check_ms: 50, logger: logger, fork_gate: gate
+        )
+      end
+
+      let(:gate) { Pgbus::Process::ForkGate.new(logger: logger) }
+
+      it "holds the gate from build_connection until the connection is published" do
+        held_in_build = []
+        allow(listener).to receive(:build_connection) do
+          held_in_build << gate.held?
+          fake_pg
+        end
+        listener.start
+        await(in_window)
+        expect(held_in_build).to eq([true])
+        expect(gate.held?).to be true
+
+        leave_window << :go
+        fake_pg.push_timeout
+        wait_until { listener.connected? }
+        wait_until { !gate.held? }
+      end
+
+      it "holds the gate across a reconnect attempt and releases it between attempts" do
+        second_pg = fake_pg.class.new
+        allow(second_pg).to receive(:socket_io).and_return(socket_io)
+        builds = [fake_pg, second_pg]
+        held_in_build = []
+        allow(listener).to receive(:build_connection) { builds.shift.tap { held_in_build << gate.held? } }
+        listener.start
+        await(in_window)
+        leave_window << :go
+        fake_pg.push_timeout
+        wait_until { listener.connected? && !gate.held? }
+
+        fake_pg.push_error(PG::Error.new("connection reset"))
+        await(in_window)
+        expect(gate.held?).to be true
+        expect(listener.connected?).to be false
+
+        leave_window << :go
+        second_pg.push_timeout
+        wait_until { listener.connected? && !gate.held? }
+        expect(held_in_build).to eq([true, true])
+      end
+    end
+  end
+
+  it "closes the initial connection when it lands on a replica (issue #708)" do
+    allow(Pgbus::Process::PrimaryValidator).to receive(:validate_primary!)
+      .and_raise(Pgbus::Process::ReplicaConnectionError.new("on a replica"))
+
+    listener.start
+    wait_until { !listener.running? && fake_pg.close_count == 1 }
+
+    expect(fake_pg.close_count).to eq(1)
+  end
+
   describe "#connected?" do
     # The hub (issue #381) broadcasts degraded status to forks while the
     # listener is between connections — running? stays true during a

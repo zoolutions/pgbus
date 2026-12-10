@@ -598,6 +598,46 @@ RSpec.describe Pgbus::Process::Supervisor do
         writer.close unless writer.closed?
       end
 
+      # Issue #708: a worker slow in eager_load! must not look like a running
+      # loop, or the stall check would kill it before boot_timeout.
+      def stage_byte(stage)
+        described_class::BOOT_STAGES.index(stage) + 1
+      end
+
+      it "records boot stage bytes without checking the worker in or arming the stall check" do
+        reader, writer = IO.pipe
+        writer.write(%i[forked setup_child_process load_rails_app].map { |stage| stage_byte(stage) }.pack("C*"))
+        supervisor.forks = {
+          1001 => { type: :worker, liveness_reader: reader,
+                    last_pipe_tick_at: 0.0, pipe_seen: false, checked_in: false }
+        }
+
+        supervisor.send(:drain_liveness_pipes)
+
+        expect(supervisor.forks[1001]).to include(
+          boot_stage: :load_rails_app, pipe_seen: false, checked_in: false, last_pipe_tick_at: 0.0
+        )
+      ensure
+        reader.close unless reader.closed?
+        writer.close unless writer.closed?
+      end
+
+      it "checks a worker in on a tick that follows its boot stages" do
+        reader, writer = IO.pipe
+        writer.write([stage_byte(:run), 0].pack("C*"))
+        supervisor.forks = {
+          1001 => { type: :worker, liveness_reader: reader,
+                    last_pipe_tick_at: 0.0, pipe_seen: false, checked_in: false }
+        }
+
+        supervisor.send(:drain_liveness_pipes)
+
+        expect(supervisor.forks[1001]).to include(boot_stage: :run, pipe_seen: true, checked_in: true)
+      ensure
+        reader.close unless reader.closed?
+        writer.close unless writer.closed?
+      end
+
       it "does not arm pipe_seen when the pipe is empty" do
         reader, writer = IO.pipe
         supervisor.forks = {

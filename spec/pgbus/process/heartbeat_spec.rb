@@ -109,6 +109,50 @@ RSpec.describe Pgbus::Process::Heartbeat do
     end
   end
 
+  describe "with a fork gate (issue #708)" do
+    let(:gate) { Pgbus::Process::ForkGate.new }
+    let(:heartbeat) { described_class.new(kind: "supervisor", fork_gate: gate) }
+
+    # register_process records the id as this process's heartbeat owner;
+    # drop it so no later example sees a fake process row.
+    after do
+      described_class.note_deregistered(7)
+      described_class.note_deregistered(8)
+    end
+
+    it "holds the gate around the beat's write" do
+      held = []
+      allow(Pgbus::ProcessEntry).to receive(:create!).and_return(double(id: 7))
+      allow(Pgbus::ProcessEntry).to receive(:where) do
+        scope = double
+        allow(scope).to receive(:update_all) do
+          held << gate.held?
+          1
+        end
+        scope
+      end
+      heartbeat.send(:register_process)
+
+      heartbeat.beat
+
+      expect(held).to eq([true])
+      expect(gate.held?).to be false
+    end
+
+    it "holds the gate around a retried registration" do
+      held = []
+      allow(Pgbus::ProcessEntry).to receive(:create!) do
+        held << gate.held?
+        double(id: 8)
+      end
+      heartbeat.instance_variable_set(:@started, true)
+
+      heartbeat.beat
+
+      expect(held).to eq([true])
+    end
+  end
+
   describe "#beat" do
     context "when process_id is set" do
       let(:scope) { double("scope", update_all: 1) }

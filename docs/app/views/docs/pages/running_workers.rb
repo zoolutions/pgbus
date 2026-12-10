@@ -240,17 +240,27 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
       RUBY
       md <<~'MD'
         Before each SIGKILL the watchdog logs the reason at ERROR (`boot timeout` or
-        `claim loop stalled`) and sends the child `TTIN`, then waits 2 seconds.
-        Every pgbus child answers `TTIN` by logging each of its threads with its
-        backtrace at ERROR, so the log shows where a hang sat. You can send it
-        yourself to a running child; it keeps running:
+        `claim loop stalled`) and sends the child `TTIN`, then waits 2 seconds. A
+        `boot timeout` line names the boot step the child last reached
+        (`last boot stage=load_rails_app`; the steps are `forked`,
+        `setup_child_process`, `load_rails_app`, `load_schedule` (the scheduler's
+        recurring and deploy-task files), `bootstrap_queues`, `build` and `run`). On Linux the line also carries the child's kernel state and wait
+        channel from `/proc` (`state=D wchan=futex_wait_queue`), the only trace
+        of a child stuck in native code.
+
+        The supervisor and every child it forks answer `TTIN` by logging
+        each of its threads with its backtrace at ERROR and flushing `$stdout`,
+        `$stderr` and the logger's own device, so a dump that completes within the
+        watchdog's 2-second grace reaches a piped container log before the
+        SIGKILL. A child has the handler from its first instruction. You can send
+        it yourself to a running process; it keeps running:
       MD
       DocsUI::Code(<<~SHELL, lexer: :shell)
         kill -TTIN <child pid>
       SHELL
       md <<~'MD'
-        The dump is best effort: a child blocked in native code that holds the GVL
-        never runs the handler, and is killed without one.
+        The dump is best effort: a child blocked in native code that holds the GVL never runs the
+        handler, and is killed without one.
 
         On the supervisor's standalone `/readyz`, `forked` is the number of children
         in the fork table and `live` the number that have checked in. A child that
