@@ -232,6 +232,7 @@ RSpec.describe Pgbus::Process::Supervisor do
       allow(supervisor).to receive(:fork).and_return(7001)
       allow(Pgbus.logger).to receive(:warn)
       allow(Process).to receive(:waitpid2).and_return(nil)
+      allow(Process).to receive(:kill) # graceful_shutdown signals pid 7001, which can be a real process
       # Stop the loop after one pass: flip shutdown, and let reap_children clear
       # the just-restarted fork so the `@shutting_down && @forks.empty?` guard
       # trips (mirrors the real path where the exited child is reaped).

@@ -158,17 +158,17 @@ RSpec.describe Pgbus::Recurring::Task do
     it "returns the next occurrence from now" do
       task = described_class.from_configuration("t1",
                                                 class: "MyJob",
-                                                schedule: "0 * * * *")
+                                                schedule: "0 * * * * UTC")
 
       next_time = task.next_time
       expect(next_time).to be > Time.now
-      expect(next_time.min).to eq(0)
+      expect(next_time.utc.min).to eq(0)
     end
 
     it "returns next occurrence from a given time" do
       task = described_class.from_configuration("t1",
                                                 class: "MyJob",
-                                                schedule: "0 * * * *")
+                                                schedule: "0 * * * * UTC")
 
       from = Time.utc(2026, 1, 1, 0, 0, 0)
       next_time = task.next_time(from)
@@ -176,7 +176,7 @@ RSpec.describe Pgbus::Recurring::Task do
       # occurrence is within one hour of the given time
       expect(next_time).to be_a(Time)
       expect(next_time).to be > from
-      expect(next_time.min).to eq(0)
+      expect(next_time.utc.min).to eq(0)
     end
   end
 
@@ -184,11 +184,11 @@ RSpec.describe Pgbus::Recurring::Task do
     it "returns the previous occurrence" do
       task = described_class.from_configuration("t1",
                                                 class: "MyJob",
-                                                schedule: "0 * * * *")
+                                                schedule: "0 * * * * UTC")
 
       prev_time = task.previous_time
       expect(prev_time).to be < Time.now
-      expect(prev_time.min).to eq(0)
+      expect(prev_time.utc.min).to eq(0)
     end
   end
 
