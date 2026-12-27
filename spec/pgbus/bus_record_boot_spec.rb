@@ -26,21 +26,28 @@ RSpec.describe "Booting with connects_to" do # rubocop:disable RSpec/DescribeCla
   let(:report) { <<~RUBY }
     puts "guarded=\#{ActiveRecord::Tasks::DatabaseTasks.singleton_class.include?(Pgbus::DatabaseTasksGuard)}"
     puts "bus_record_loaded=\#{Pgbus.autoload?(:BusRecord).nil?}"
-    puts "owner=\#{Pgbus::BusRecord.connection_specification_name}"
+    puts "database=\#{Pgbus::BusRecord.connection_db_config.database}"
   RUBY
 
-  let(:on_its_own_database) { include("guarded=true", "owner=Pgbus::BusRecord") }
+  let(:database_yml) { <<~YAML }
+    test:
+      primary: { adapter: postgresql, database: app_test }
+      pgbus: { adapter: postgresql, database: app_pgbus_test }
+  YAML
+
+  let(:on_its_own_database) { include("guarded=true", "database=app_pgbus_test") }
 
   # `initializers` are the app's config/initializers, by file name.
   def boot(eager: false, initializers: {}, before: "", after: "")
-    pgbus_config = "Pgbus.configure { |c| c.connects_to = { database: { writing: :primary } } }"
+    pgbus_config = "Pgbus.configure { |c| c.connects_to = { database: { writing: :pgbus } } }"
     Dir.mktmpdir do |root|
       dir = File.join(root, "config", "initializers")
       FileUtils.mkdir_p(dir)
+      File.write(File.join(root, "config", "database.yml"), database_yml)
       { "pgbus.rb" => pgbus_config, **initializers }.each { |name, body| File.write(File.join(dir, name), body) }
 
       script = [app, before, "BootApp.initialize!", after, report].join("\n")
-      env = { "DATABASE_URL" => "postgresql://localhost/unused", "RAILS_ENV" => "test" }
+      env = { "DATABASE_URL" => nil, "RAILS_ENV" => "test" }
       stdout, stderr, status = Open3.capture3(env, "bundle", "exec", "ruby", "-e", script, root, eager ? "eager" : "lazy")
       expect(status).to be_success, "#{stdout}\n#{stderr}"
       stdout
@@ -55,8 +62,8 @@ RSpec.describe "Booting with connects_to" do # rubocop:disable RSpec/DescribeCla
     expect(boot(after: "Pgbus::ProcessEntry")).to on_its_own_database
   end
 
-  it "uses the configured database when Active Record loads first" do
-    expect(boot(after: "ActiveRecord::Base")).to on_its_own_database
+  it "uses the configured database when Active Record loads first, which guards the database tasks by itself" do
+    expect(boot(after: "ActiveRecord::Base")).to on_its_own_database.and include("bus_record_loaded=false")
   end
 
   it "uses the configured database when Active Record loads before pgbus is configured" do
@@ -67,7 +74,10 @@ RSpec.describe "Booting with connects_to" do # rubocop:disable RSpec/DescribeCla
     expect(boot(before: "Pgbus::BusRecord")).to on_its_own_database
   end
 
-  it "guards the database tasks without loading BusRecord" do
-    expect(boot(after: "ActiveRecord::Base")).to include("guarded=true", "bus_record_loaded=false")
+  # That hook runs before the railtie's, which gives Active Record its database
+  # configurations.
+  it "uses the configured database when an app's own Active Record hook loads a pgbus model" do
+    hook = "ActiveSupport.on_load(:active_record) { Pgbus::ProcessEntry }"
+    expect(boot(before: hook, after: "ActiveRecord::Base")).to on_its_own_database
   end
 end

@@ -283,9 +283,10 @@ RSpec.describe Pgbus::Engine do
       Pgbus.configuration.connects_to = connects
       allow(Pgbus::BusRecord).to receive(:connects_to)
 
-      block.call # BusRecord is loaded, so its hook runs at once
+      block.call # both classes are loaded, so the hooks run at once
 
-      expect(Pgbus::BusRecord).to have_received(:connects_to).with(**connects)
+      # Once per time :active_record was announced: another spec may repeat it.
+      expect(Pgbus::BusRecord).to have_received(:connects_to).with(**connects).at_least(:once)
     end
 
     it "does not call connects_to when configuration.connects_to is nil" do
@@ -301,7 +302,6 @@ RSpec.describe Pgbus::Engine do
       Pgbus.configuration.connects_to = nil
 
       block.call
-      ActiveSupport.run_load_hooks(:active_record, ActiveRecord::Base)
 
       expect(ActiveRecord::Tasks::DatabaseTasks.singleton_class.ancestors)
         .to include(Pgbus::DatabaseTasksGuard)
