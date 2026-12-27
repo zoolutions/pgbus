@@ -11,7 +11,7 @@ RSpec.describe Pgbus::Process::Supervisor do
   let(:config) { Pgbus.configuration }
   let(:supervisor) { described_class.new }
   let(:worker_config) { { queues: ["default"], threads: 1 } }
-  let(:log_pipe) { IO.pipe.each { |io| io.sync = false } }
+  let(:log_pipe) { IO.pipe(Encoding::UTF_8).each { |io| io.sync = false } }
   let(:log_reader) { log_pipe.first }
   let(:log_writer) { log_pipe.last }
   let!(:original_stdout) { $stdout }
@@ -27,6 +27,10 @@ RSpec.describe Pgbus::Process::Supervisor do
   before do
     allow(Pgbus::Process::Heartbeat).to receive(:new)
       .and_return(instance_double(Pgbus::Process::Heartbeat, start: nil, stop: nil))
+    # The hook walks every pool the process still holds, so a pool an earlier
+    # example left behind, with an expired double as its connection, would
+    # raise in the child before its first boot stage.
+    allow(ConnectionPool).to receive(:after_fork) if defined?(ConnectionPool)
     $stdout = log_writer
     config.logger = Logger.new($stdout)
   end
