@@ -60,7 +60,7 @@ module Pgbus
       end
 
       def escape(value)
-        CGI.escape_html(value.to_s)
+        CGI.escapeHTML(value.to_s)
       end
     end
   end

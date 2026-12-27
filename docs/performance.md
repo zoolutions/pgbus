@@ -1842,7 +1842,7 @@ What the numbers say:
 
 Measured 2026-12-27 in a container on a shared 16-core x86_64 Linux host (4 cores
 visible to the container), PostgreSQL 18 beside it, Rails 8.1. One-minute load
-average: 1.9–5.9 for the JIT rounds, 5.4–7.2 at the start of the memory runs.
+average: 1.9–6.9 for the JIT rounds, 5.4–7.2 at the start of the memory runs.
 
 **JIT: no difference beyond noise.** `WP_BENCH_ROLE=worker WP_BENCH_JOBS=5000`, 12
 threads, no-op jobs, 8 rounds with the order reversed every round:

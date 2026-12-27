@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "open3"
 
 # Ruby moves standard libraries out of the default gems (logger in 4.0, tsort in
 # 4.1). Under Bundler a bundled gem loads only when something in the bundle
@@ -34,5 +35,21 @@ RSpec.describe "pgbus.gemspec dependencies" do # rubocop:disable RSpec/DescribeC
 
   it "loads CGI's escaping without the cgi library Ruby 4.0 removed" do
     expect(required_features).not_to include("cgi")
+  end
+
+  # This process has Rails loaded, and Rails loads all of cgi on Ruby 3.x; there
+  # cgi/escape alone defines escapeHTML but not its escape_html alias.
+  it "escapes HTML in a process that loaded nothing but pgbus" do
+    script = 'require "pgbus"; print Pgbus::Streams::Renderer.turbo_stream_tag(action: :remove, target: %(a"b))'
+    output, status = Open3.capture2e(RbConfig.ruby, "-I", File.join(root, "lib"), "-e", script)
+
+    expect(status).to be_success, output
+    expect(output).to include("a&quot;b")
+  end
+
+  it "calls only the CGI escaping method cgi/escape defines on every Ruby" do
+    sources = Dir.glob("{lib,app}/**/*.{rb,erb}", base: root).map { |path| File.binread(File.join(root, path)) }
+
+    expect(sources.grep(/CGI\.escape_html/)).to be_empty
   end
 end
