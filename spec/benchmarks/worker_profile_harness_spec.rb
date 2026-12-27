@@ -187,8 +187,8 @@ RSpec.describe WorkerProfileHarness do
       expect(described_class.jits("WP_BENCH_JITS" => "yjit, zjit,none")).to eq(%w[yjit zjit none])
     end
 
-    it "rejects an unknown JIT and an empty list" do
-      ["rjit", "yjit,rjit", "", ","].each do |value|
+    it "rejects an unknown JIT, an empty entry and a repeated one" do
+      ["rjit", "yjit,rjit", "", ",", "yjit,", "yjit,,none", "yjit,yjit"].each do |value|
         expect { described_class.jits("WP_BENCH_JITS" => value) }
           .to raise_error(ArgumentError, /WP_BENCH_JITS must list yjit, zjit or none/)
       end

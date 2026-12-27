@@ -24,9 +24,8 @@ module Pgbus
         @fatal_error = nil
         @boot_queue = Thread::Queue.new
         @pending = Thread::Queue.new
-        @wake_rd, @wake_wr = IO.pipe
-
         validate_dependencies!
+        @wake_rd, @wake_wr = IO.pipe
         @reactor_thread = start_reactor
         result = @boot_queue.pop
         raise result if result.is_a?(Exception)

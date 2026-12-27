@@ -231,10 +231,10 @@ module WorkerProfileHarness
 
   def jits(env = ENV)
     value = env.fetch("WP_BENCH_JITS", "yjit,none")
-    jits = value.split(",").map(&:strip)
-    return jits if jits.any? && (jits - JIT_ARGS.keys).empty?
+    jits = value.split(",", -1).map(&:strip)
+    return jits if jits.any? && jits.uniq == jits && (jits - JIT_ARGS.keys).empty?
 
-    raise ArgumentError, "WP_BENCH_JITS must list yjit, zjit or none (got #{value})"
+    raise ArgumentError, "WP_BENCH_JITS must list yjit, zjit or none, each at most once (got #{value})"
   end
 
   def jit_args(jit) = JIT_ARGS.fetch(jit)

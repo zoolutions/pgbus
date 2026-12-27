@@ -1855,7 +1855,7 @@ threads, no-op jobs, 8 rounds with the order reversed every round:
 
 An earlier 3-round run had ZJIT ahead of YJIT on 4.1.0 in every round (3 066, 3 352
 and 3 371 against 2 935, 2 699 and 3 195); 8 rounds did not repeat it.
-`WP_BENCH_JITS=yjit,zjit,none` picks the JITs to compare.
+`WP_BENCH_JITS=yjit,zjit` runs the cells of this table.
 
 **Memory: smaller on 4.1.** A real supervisor (4 workers of 5 threads and a
 dispatcher, no JIT, app eager-loaded before the fork) after 8 000 or 60 000 no-op

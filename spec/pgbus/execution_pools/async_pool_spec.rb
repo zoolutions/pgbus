@@ -28,6 +28,15 @@ RSpec.describe Pgbus::ExecutionPools::AsyncPool do
 
         expect { described_class.new(capacity: 1) }.to raise_error(LoadError, /io-event >= 1\.20\.0.*1\.19\.5/)
       end
+
+      it "opens no pipe it would leave behind" do
+        stub_const("RUBY_VERSION", "4.1.0")
+        stub_const("IO::Event::VERSION", "1.19.5")
+        allow(IO).to receive(:pipe).and_call_original
+
+        expect { described_class.new(capacity: 1) }.to raise_error(LoadError)
+        expect(IO).not_to have_received(:pipe)
+      end
     end
 
     it "accepts the first io-event that supports Ruby 4.1" do

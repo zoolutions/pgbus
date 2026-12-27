@@ -503,7 +503,7 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
       DocsUI::Callout(:warning) do
         plain "Async needs "
         code { 'gem "async"' }
-        plain " (on Ruby 4.1, with "
+        plain " (on Ruby 4.1 and newer, with "
         code { "io-event" }
         plain " 1.20.0 or newer) and "
         code { "config.active_support.isolation_level = :fiber" }
