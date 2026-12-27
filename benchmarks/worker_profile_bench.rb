@@ -25,7 +25,8 @@
 # max_connections = 100, so 8 is opt-in. WP_BENCH_JOBS is per process.
 # No vernier profile for the fleet cell: the worker cell already shows one.
 #
-# Matrix: {worker, consumer, fleet} x {local, proxied} x {YJIT on, YJIT off}. Each cell is its own
+# Matrix: {worker, consumer, fleet} x {local, proxied} x {YJIT, no JIT}
+# (WP_BENCH_JITS=yjit,zjit,none picks the JITs). Each cell is its own
 # subprocess (one global Pgbus config, one JIT setting per process). The
 # proxied cells run only when PGBUS_BENCH_PROXY_URL points at Postgres behind
 # toxiproxy with added latency, which is the production shape:
@@ -92,6 +93,7 @@ begin
   RAILS_APP = WorkerProfileHarness.rails_app?
   JOB_SHAPE = WorkerProfileHarness.job_shape
   EXECUTION_MODE = WorkerProfileHarness.execution_mode
+  JITS = WorkerProfileHarness.jits
 rescue ArgumentError => e
   abort e.message
 end
@@ -145,20 +147,18 @@ def run_fleet_child(location, url, processes)
   jit = WorkerProfileHarness.jit_label
   # The drain children read WP_BENCH_THREADS / WP_BENCH_READ_AHEAD from the environment they inherit.
   fields = FleetProfileRunner.run_cell(url, processes: processes, jobs_per_process: JOBS, threads: THREADS,
-                                            bench_file: __FILE__, yjit: jit == "yjit")
+                                            bench_file: __FILE__, jit: jit)
   cell = WorkerProfileHarness::Cell.new(role: "fleet", location: location, jit: jit, processes: processes)
   puts RESULT_PREFIX + JSON.generate(cell.to_h.merge(fields))
 end
 
-def spawn_cell(role, location, url, yjit:, processes: nil)
+def spawn_cell(role, location, url, jit:, processes: nil)
   env = { "WPROF_CHILD" => location, "WPROF_CHILD_ROLE" => role, "WPROF_CHILD_URL" => url, "RUBY_YJIT_ENABLE" => nil,
           "WPROF_CHILD_PROCESSES" => processes&.to_s }
-  args = [RbConfig.ruby]
-  args << "--yjit" if yjit
-  args << __FILE__
+  args = [RbConfig.ruby, *WorkerProfileHarness.jit_args(jit), __FILE__]
   output = IO.popen(env, args, err: %i[child out], &:read)
   line = output.lines.reverse.find { |l| l.start_with?(RESULT_PREFIX) }
-  abort "cell #{role}/#{location}/yjit=#{yjit}#{"/processes=#{processes}" if processes} failed:\n#{output}" unless line
+  abort "cell #{role}/#{location}/jit=#{jit}#{"/processes=#{processes}" if processes} failed:\n#{output}" unless line
 
   JSON.parse(line.delete_prefix(RESULT_PREFIX))
 end
@@ -290,10 +290,10 @@ puts "=" * 70
 
 cells = ROLES.fetch(ROLE).flat_map do |role|
   targets.flat_map do |location, url|
-    [true, false].flat_map do |yjit|
-      next [spawn_cell(role, location, url, yjit: yjit)] unless role == "fleet"
+    JITS.flat_map do |jit|
+      next [spawn_cell(role, location, url, jit: jit)] unless role == "fleet"
 
-      PROCESSES.map { |processes| spawn_cell(role, location, url, yjit: yjit, processes: processes) }
+      PROCESSES.map { |processes| spawn_cell(role, location, url, jit: jit, processes: processes) }
     end
   end
 end

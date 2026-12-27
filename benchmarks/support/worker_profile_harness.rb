@@ -224,6 +224,21 @@ module WorkerProfileHarness
     raise ArgumentError, "WP_BENCH_COMPLETION_COMMIT must be sync or async (got #{value})"
   end
 
+  # WP_BENCH_JITS: the JITs each cell runs under, comma-separated; YJIT and no
+  # JIT when unset. zjit needs a Ruby built with it (4.1 calls it production
+  # ready).
+  JIT_ARGS = { "yjit" => %w[--yjit], "zjit" => %w[--zjit], "none" => [] }.freeze
+
+  def jits(env = ENV)
+    value = env.fetch("WP_BENCH_JITS", "yjit,none")
+    jits = value.split(",").map(&:strip)
+    return jits if jits.any? && (jits - JIT_ARGS.keys).empty?
+
+    raise ArgumentError, "WP_BENCH_JITS must list yjit, zjit or none (got #{value})"
+  end
+
+  def jit_args(jit) = JIT_ARGS.fetch(jit)
+
   # WP_BENCH_AJ_LOGS (issue #618): how ActiveJob's per-job log lines are
   # handled in every worker cell. default keeps the bench's ActiveJob logger
   # (a plain Logger to IO::NULL: lines formatted, never written); warn gives
