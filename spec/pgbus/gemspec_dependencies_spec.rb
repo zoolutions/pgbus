@@ -1,0 +1,32 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+
+# Ruby moves standard libraries out of the default gems (logger in 4.0, tsort in
+# 4.1). Under Bundler a bundled gem loads only when something in the bundle
+# depends on it, so pgbus declares each one it requires instead of relying on
+# railties or activesupport to bring it.
+RSpec.describe "pgbus.gemspec dependencies" do # rubocop:disable RSpec/DescribeClass
+  # Gem::BUNDLED_GEMS::SINCE of Ruby 4.1.0, spelled out so every Ruby in CI
+  # checks the newest set.
+  bundled_gems = %w[
+    abbrev base64 benchmark bigdecimal csv drb fiddle getoptlong irb logger matrix mutex_m net-ftp net-imap net-pop
+    net-smtp nkf observer ostruct prime pstore racc rdoc readline reline resolv-replace rexml rinda rss syslog tsort
+    win32-registry win32ole
+  ].freeze
+
+  let(:root) { File.expand_path("../..", __dir__) }
+  let(:declared) do
+    Gem::Specification.load(File.join(root, "pgbus.gemspec")).runtime_dependencies.map(&:name)
+  end
+  let(:required) do
+    Dir.glob("{lib,app,exe}/**/*", base: root)
+       .map { |path| File.join(root, path) }.select { |path| File.file?(path) }
+       .flat_map { |path| File.binread(path).scan(/^\s*require ["']([^"']+)["']/).flatten }
+       .map { |feature| feature.sub(%r{\Anet/}, "net-").split("/").first }.uniq
+  end
+
+  it "declares every bundled gem the library requires" do
+    expect((required & bundled_gems) - declared).to be_empty
+  end
+end
