@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "cgi"
+require "cgi/escape"
 
 module Pgbus
   # View helper for subscribing a page to one or more pgbus streams. This

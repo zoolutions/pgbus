@@ -1841,7 +1841,8 @@ What the numbers say:
 ### Ruby 4.1: YJIT, ZJIT and `Process.warmup`
 
 Measured 2026-12-27 in a container on a shared 16-core x86_64 Linux host (4 cores
-visible to the container, load average 1.9–5.9), PostgreSQL 18 beside it, Rails 8.1.
+visible to the container), PostgreSQL 18 beside it, Rails 8.1. One-minute load
+average: 1.9–5.9 for the JIT rounds, 5.4–7.2 at the start of the memory runs.
 
 **JIT: no difference beyond noise.** `WP_BENCH_ROLE=worker WP_BENCH_JOBS=5000`, 12
 threads, no-op jobs, 8 rounds with the order reversed every round:
@@ -1852,19 +1853,26 @@ threads, no-op jobs, 8 rounds with the order reversed every round:
 | 4.1.0 / YJIT | 2 880 (2 470–3 370) |
 | 4.1.0 / ZJIT | 2 940 (2 454–3 371) |
 
-An earlier 3-round run had ZJIT ahead of YJIT in every round (by 4–24 %); 8 rounds
-did not repeat it. `WP_BENCH_JITS=yjit,zjit,none` picks the JITs to compare.
+An earlier 3-round run had ZJIT ahead of YJIT on 4.1.0 in every round (3 066, 3 352
+and 3 371 against 2 935, 2 699 and 3 195); 8 rounds did not repeat it.
+`WP_BENCH_JITS=yjit,zjit,none` picks the JITs to compare.
 
-**Memory: 4.1 is smaller.** A real supervisor (4 workers of 5 threads and a
-dispatcher, no JIT, app eager-loaded before the fork) after 60 000 no-op jobs, PSS
-of the whole process tree: 341–377 MB on 3.4.11 (3 runs), 278–294 MB on 4.1.0
-(4 runs).
+**Memory: smaller on 4.1.** A real supervisor (4 workers of 5 threads and a
+dispatcher, no JIT, app eager-loaded before the fork) after 8 000 or 60 000 no-op
+jobs, PSS of the whole process tree: median 345 MB (323–436, 8 runs) on 3.4.11 and
+273 MB (269–294, 10 runs) on 4.1.0. The Ruby version is not the only difference: pg
+1.7.0 was the precompiled gem (libpq 18) on 3.4.11 and built from source (libpq 19)
+on 4.1.0, which has no precompiled pg yet. Their shares were not measured apart.
 
 **`Process.warmup` before the fork: not adopted.** A synthetic probe (fork, parse
 JSON, three full GCs) had each child's private memory fall from 50–59 to 24–30 MB on
-3.4.11 and from 31–33 to 21 MB on 4.1.0. The real supervisor did not repeat it:
-private memory per child was 37.3–40.5 MB without and 38.2–40.5 MB with it on
-4.1.0, and 42.9–49.9 MB without and 51.6–52.2 MB with it (2 runs) on 3.4.11.
+3.4.11 and from 31–33 to 21 MB on 4.1.0. Under the real supervisor it did not fall.
+Private memory per child, median (range):
+
+| Ruby | without warmup | with warmup |
+|---|---|---|
+| 3.4.11 | 43.8 MB (40.3–63.0, 8 runs) | 49.5 MB (44.7–52.2, 7 runs) |
+| 4.1.0 | 37.0 MB (36.1–40.5, 10 runs) | 38.6 MB (38.0–40.5, 10 runs) |
 
 ### Execution mode and DB pool sizing (threads vs async)
 
