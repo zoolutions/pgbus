@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "cgi"
+require "cgi/escape"
 
 module Pgbus
   # View helper for subscribing a page to one or more pgbus streams. This
@@ -132,7 +132,7 @@ module Pgbus
 
       cache[:script_emitted] = true
       nonce = content_security_policy_nonce if respond_to?(:content_security_policy_nonce)
-      nonce_attr = nonce ? %( nonce="#{CGI.escape_html(nonce)}") : ""
+      nonce_attr = nonce ? %( nonce="#{CGI.escapeHTML(nonce)}") : ""
       script = %(<script type="module"#{nonce_attr}>import "pgbus/stream_source_element"</script>)
       script.respond_to?(:html_safe) ? script.html_safe : script
     end
@@ -153,7 +153,7 @@ module Pgbus
     end
 
     def render_tag(name, attributes)
-      attr_string = attributes.map { |k, v| %(#{k}="#{CGI.escape_html(v.to_s)}") }.join(" ")
+      attr_string = attributes.map { |k, v| %(#{k}="#{CGI.escapeHTML(v.to_s)}") }.join(" ")
       html = "<#{name} #{attr_string}></#{name}>"
       html.respond_to?(:html_safe) ? html.html_safe : html
     end

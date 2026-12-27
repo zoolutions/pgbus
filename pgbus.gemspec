@@ -38,7 +38,9 @@ Gem::Specification.new do |spec|
   spec.add_dependency "concurrent-ruby", "~> 1.2"
   spec.add_dependency "fugit", "~> 1.11", ">= 1.11.1"
   spec.add_dependency "globalid", "~> 1.0"
+  spec.add_dependency "logger", "~> 1.5" # a bundled gem since Ruby 4.0
   spec.add_dependency "pgmq-ruby", "~> 0.10.0"
   spec.add_dependency "railties", ">= 7.1", "< 9.0"
+  spec.add_dependency "tsort", "~> 0.2" # a bundled gem since Ruby 4.1
   spec.add_dependency "zeitwerk", "~> 2.6"
 end

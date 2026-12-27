@@ -706,7 +706,7 @@ end
 
 **Prerequisites:**
 
-1. Add `gem "async"` to your Gemfile
+1. Add `gem "async"` to your Gemfile. Ruby 4.1 and newer need `io-event` 1.20.0 or newer; if your lockfile has an older one, run `bundle update io-event async`
 2. Set `config.active_support.isolation_level = :fiber` in your Rails app
 
 **Why it reduces connections:** In thread mode, each thread holds a database connection while waiting on I/O. With 50 threads, that's 50 connections. In async mode, 50 fibers share 3-5 connections because fibers yield during I/O and only one runs at a time.

@@ -25,7 +25,7 @@ RSpec.describe Pgbus::ExecutionPools::AsyncPool do
   describe "reactor does not use blocking Kernel#sleep" do
     let(:source) do
       File.read(
-        File.expand_path("../../../lib/pgbus/execution_pools/async_pool.rb", __dir__)
+        File.expand_path("../../../lib/pgbus/execution_pools/async_pool.rb", __dir__), encoding: "UTF-8"
       )
     end
 

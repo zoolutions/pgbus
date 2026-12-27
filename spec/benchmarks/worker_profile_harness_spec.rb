@@ -178,6 +178,29 @@ RSpec.describe WorkerProfileHarness do
     end
   end
 
+  describe ".jits" do
+    it "runs with YJIT and without a JIT when unset" do
+      expect(described_class.jits({})).to eq(%w[yjit none])
+    end
+
+    it "takes a comma-separated list" do
+      expect(described_class.jits("WP_BENCH_JITS" => "yjit, zjit,none")).to eq(%w[yjit zjit none])
+    end
+
+    it "rejects an unknown JIT, an empty entry and a repeated one" do
+      ["rjit", "yjit,rjit", "", ",", "yjit,", "yjit,,none", "yjit,yjit"].each do |value|
+        expect { described_class.jits("WP_BENCH_JITS" => value) }
+          .to raise_error(ArgumentError, /WP_BENCH_JITS must list yjit, zjit or none/)
+      end
+    end
+  end
+
+  describe ".jit_args" do
+    it "is the interpreter flag, and nothing without a JIT" do
+      expect(%w[yjit zjit none].map { |jit| described_class.jit_args(jit) }).to eq([["--yjit"], ["--zjit"], []])
+    end
+  end
+
   describe ".completed_jobs" do
     it "is nil (not set) when unset, else the Symbol" do
       expect(described_class.completed_jobs({})).to be_nil

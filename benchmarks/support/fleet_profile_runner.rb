@@ -68,7 +68,7 @@ module FleetProfileRunner
 
   # Parent side. Returns the fleet cell's fields (string keys), or
   # {"skip_reason" => …} when the connection budget does not fit.
-  def run_cell(url, processes:, jobs_per_process:, threads:, bench_file:, yjit:)
+  def run_cell(url, processes:, jobs_per_process:, threads:, bench_file:, jit:)
     pool = pool_size(threads)
     WorkerProfileRunner.setup!(url, threads: threads, pool_size: pool)
     conn = ActiveRecord::Base.connection
@@ -85,7 +85,7 @@ module FleetProfileRunner
     total = jobs_per_process * processes
     WorkerProfileRunner.enqueue(total)
 
-    children = Array.new(processes) { |i| spawn_child(i, url, bench_file: bench_file, yjit: yjit) }
+    children = Array.new(processes) { |i| spawn_child(i, url, bench_file: bench_file, jit: jit) }
     children.each { |child| await_ready(child) }
     reset_statements(conn) unless pg_unavailable
     go_at = realtime
@@ -180,13 +180,11 @@ module FleetProfileRunner
     state[:zeros] >= EMPTY_POLLS
   end
 
-  def spawn_child(index, url, bench_file:, yjit:)
+  def spawn_child(index, url, bench_file:, jit:)
     out_r, out_w = IO.pipe
     in_r, in_w = IO.pipe
     env = { "WPROF_DRAIN_CHILD" => index.to_s, "WPROF_CHILD_URL" => url, "RUBY_YJIT_ENABLE" => nil }
-    args = [RbConfig.ruby]
-    args << "--yjit" if yjit
-    args << bench_file
+    args = [RbConfig.ruby, *WorkerProfileHarness.jit_args(jit), bench_file]
     pid = Process.spawn(env, *args, in: in_r, out: out_w, err: out_w)
     out_w.close
     in_r.close
