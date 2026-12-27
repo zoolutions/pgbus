@@ -9,11 +9,13 @@ require "spec_helper"
 RSpec.describe "pgbus.gemspec dependencies" do # rubocop:disable RSpec/DescribeClass
   # Gem::BUNDLED_GEMS::SINCE of Ruby 4.1.0, spelled out so every Ruby in CI
   # checks the newest set.
-  bundled_gems = %w[
-    abbrev base64 benchmark bigdecimal csv drb fiddle getoptlong irb logger matrix mutex_m net-ftp net-imap net-pop
-    net-smtp nkf observer ostruct prime pstore racc rdoc readline reline resolv-replace rexml rinda rss syslog tsort
-    win32-registry win32ole
-  ].freeze
+  let(:bundled_gems) do
+    %w[
+      abbrev base64 benchmark bigdecimal csv drb fiddle getoptlong irb logger matrix mutex_m net-ftp net-imap net-pop
+      net-smtp nkf observer ostruct prime prism pstore racc rdoc readline reline resolv-replace rexml rinda rss syslog tsort
+      win32-registry win32ole
+    ]
+  end
 
   let(:root) { File.expand_path("../..", __dir__) }
   let(:declared) do
