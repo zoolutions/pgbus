@@ -14,7 +14,7 @@
 
 ### Security
 
-- **addressable 2.10.0, crass 1.0.10, phlex 2.4.4, protocol-rack 0.24.0, puma 8.2.1, rdoc 8.2.0 and simplecov 1.4.0** in the development and Rails 7.1 lockfiles, for the 25 advisories `bundle-audit` reports against their previous versions; the docs lockfile takes the same crass, phlex, puma and rdoc, plus commonmarker 2.10.1 and action_text-trix 2.1.21. The gemspec depends on none of them.
+- **addressable 2.10.0, crass 1.0.10, phlex 2.4.4, protocol-rack 0.24.0, puma 8.2.1, rdoc 8.2.0 and simplecov 1.3.3** in the development and Rails 7.1 lockfiles, for the 25 advisories `bundle-audit` reports against their previous versions; the docs lockfile takes the same crass, phlex, puma and rdoc, plus commonmarker 2.10.1 and action_text-trix 2.1.21. The gemspec depends on none of them.
 - **websocket-driver 0.9.2 (was 0.9.1) and rack 3.2.9 (was 3.2.8)** in the development, Rails 7.1 and docs lockfiles, for the advisories `bundle-audit` reports against them: websocket-driver GHSA-xr87-hm5c-qpwp (CVE-2026-144294) and GHSA-q3c8-h5pg-2836 (CVE-2026-144293), both memory exhaustion; rack GHSA-58mf-c3jj-277p, GHSA-frgv-948x-h96g and GHSA-r243-pfwh-7rpx, all in the multipart parser. The gemspec pins neither.
 
 ## [1.2.1] - 2026-11-30
