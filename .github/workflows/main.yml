@@ -184,12 +184,14 @@ jobs:
       # endpoints, not just the top (see issue #284). The default legs run the
       # main Gemfile (latest 8.x) across every supported Ruby. The `include`
       # legs pin the 7.1 lower bound via BUNDLE_GEMFILE=gemfiles/rails_7_1.gemfile
-      # on the Ruby floor (3.3) and ceiling (4.0) — endpoints only, no full cube.
+      # on the Ruby floor (3.3), 4.0 (a required check) and the ceiling (4.1) —
+      # endpoints only, no full cube.
       matrix:
         ruby:
           - "3.3"
           - "3.4"
           - "4.0"
+          - "4.1"
         gemfile:
           - "Gemfile"
         rails:
@@ -199,6 +201,9 @@ jobs:
             gemfile: "gemfiles/rails_7_1.gemfile"
             rails: "7.1"
           - ruby: "4.0"
+            gemfile: "gemfiles/rails_7_1.gemfile"
+            rails: "7.1"
+          - ruby: "4.1"
             gemfile: "gemfiles/rails_7_1.gemfile"
             rails: "7.1"
 
@@ -234,13 +239,21 @@ jobs:
 
   integration:
     runs-on: ubuntu-26.04
-    name: Integration (PG ${{ matrix.postgres }})
+    # The 3.4 legs keep their plain names: the ruleset requires them by name.
+    name: Integration (PG ${{ matrix.postgres }}${{ matrix.ruby != '3.4' && format(', Ruby {0}', matrix.ruby) || '' }})
     strategy:
       fail-fast: false
       matrix:
         postgres:
           - "17"
           - "18"
+        ruby:
+          - "3.4"
+        # The newest Ruby against a real PostgreSQL: fork, LISTEN/NOTIFY and
+        # the pg extension are what a Ruby release breaks first.
+        include:
+          - postgres: "18"
+            ruby: "4.1"
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -265,7 +278,7 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       - name: Set up PGMQ schema
         run: |
