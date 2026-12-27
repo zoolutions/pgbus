@@ -82,7 +82,7 @@ RSpec.describe "Selective railtie loading" do # rubocop:disable RSpec/DescribeCl
     it "uses BusRecord for separate database configuration" do
       # The engine initializer should reference BusRecord, not ApplicationRecord
       engine_file = File.read(File.expand_path("../../lib/pgbus/engine.rb", __dir__))
-      expect(engine_file).to include("Pgbus::BusRecord.connects_to")
+      expect(engine_file).to include("on_load(:pgbus_bus_record)")
       expect(engine_file).not_to include("Pgbus::ApplicationRecord.connects_to")
     end
   end

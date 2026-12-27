@@ -283,13 +283,9 @@ RSpec.describe Pgbus::Engine do
       Pgbus.configuration.connects_to = connects
       allow(Pgbus::BusRecord).to receive(:connects_to)
 
-      block.call
-      ActiveSupport.run_load_hooks(:active_record, ActiveRecord::Base)
+      block.call # BusRecord is loaded, so its hook runs at once
 
-      # on_load(:active_record) fires the block once per already-loaded model
-      # plus the explicit run above, so assert the contract (called with the
-      # configured args) rather than a brittle exact call count.
-      expect(Pgbus::BusRecord).to have_received(:connects_to).with(**connects).at_least(:once)
+      expect(Pgbus::BusRecord).to have_received(:connects_to).with(**connects)
     end
 
     it "does not call connects_to when configuration.connects_to is nil" do
@@ -297,7 +293,6 @@ RSpec.describe Pgbus::Engine do
       allow(Pgbus::BusRecord).to receive(:connects_to)
 
       block.call
-      ActiveSupport.run_load_hooks(:active_record, ActiveRecord::Base)
 
       expect(Pgbus::BusRecord).not_to have_received(:connects_to)
     end

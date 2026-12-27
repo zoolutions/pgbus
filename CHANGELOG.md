@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **An app with `connects_to` set boots when a pgbus model is the first class to load Active Record** (#710). It raised `uninitialized constant Pgbus::BusRecord`, with eager loading on or off, unless something else had loaded Active Record before. `Pgbus::BusRecord` is now configured when it loads, rather than when Active Record does.
 - **The async execution mode refuses to start on Ruby 4.1 and newer with an io-event older than 1.20.0.** Ruby 4.1 changed the fiber scheduler's write interface; an older io-event then writes zero bytes forever, so a job's first log line never returned and held the logger's lock. The pool now raises a `LoadError` that names the fix, `bundle update io-event async`.
 - **`require "cgi/escape"` replaces `require "cgi"`**, which on Ruby 4.0 and later loads a stub that warns under `-W`; the callers use `CGI.escapeHTML`, the name every supported Ruby defines there.
 - **pgbus declares the `logger` and `tsort` gems it requires.** Ruby 4.0 (`logger`) and 4.1 (`tsort`) moved them out of the default gems, so under Bundler they load only when something in the bundle depends on them. Most Rails versions bring both, but not all: railties 8.0.2 does not declare `tsort`.

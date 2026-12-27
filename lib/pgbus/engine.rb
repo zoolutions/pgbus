@@ -84,9 +84,13 @@ module Pgbus
     end
 
     initializer "pgbus.db" do
-      ActiveSupport.on_load(:active_record) do
-        Pgbus::BusRecord.connects_to(**Pgbus.configuration.connects_to) if Pgbus.configuration.connects_to
+      # Not from Active Record's hook: it can fire halfway through BusRecord's
+      # own definition (see the end of bus_record.rb).
+      ActiveSupport.on_load(:pgbus_bus_record) do
+        connects_to(**Pgbus.configuration.connects_to) if Pgbus.configuration.connects_to
+      end
 
+      ActiveSupport.on_load(:active_record) do
         # Disconnect the gem's own pools before any database purge/drop, so an
         # idle boot-time BusRecord session on a dedicated pgbus database can
         # never block that same process's DROP DATABASE (issue #409). No-op
