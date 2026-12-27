@@ -10,7 +10,7 @@ module Pgbus
       # The first io-event that speaks Ruby 4.1's fiber scheduler interface.
       # Older ones swap the length and offset of a write there, so a fiber's
       # first log line spins forever holding the logger's lock.
-      RUBY_4_1_IO_EVENT = Gem::Version.new("1.20.0")
+      RUBY_4_1_IO_EVENT = "1.20.0"
 
       attr_reader :capacity
 
@@ -122,7 +122,7 @@ module Pgbus
 
       def validate_io_event!
         return if Gem::Version.new(RUBY_VERSION) < Gem::Version.new("4.1")
-        return if Gem::Version.new(IO::Event::VERSION) >= RUBY_4_1_IO_EVENT
+        return if Gem::Version.new(IO::Event::VERSION) >= Gem::Version.new(RUBY_4_1_IO_EVENT)
 
         raise LoadError, "Async execution mode on Ruby #{RUBY_VERSION} requires io-event >= #{RUBY_4_1_IO_EVENT} " \
                          "(loaded: #{IO::Event::VERSION}); older versions hang on the first write from a job. " \

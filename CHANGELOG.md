@@ -2,7 +2,7 @@
 
 ### Added
 
-- **Ruby 4.1 is tested in CI**: the unit suite on Rails 8.x and 7.1, and the integration suite on PostgreSQL 18.
+- **Ruby 4.1 is tested in CI**: the unit suite on Rails 8.x and 7.1, and the integration suite on PostgreSQL 18. `docs/performance.md` has the first measurements: about 20 % less memory than 3.4 for a supervisor and its workers, and no measurable difference between YJIT and ZJIT.
 
 ### Changed
 
