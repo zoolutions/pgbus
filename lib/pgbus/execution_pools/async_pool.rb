@@ -7,6 +7,11 @@ module Pgbus
       # fibers it cancels) to unwind before giving up on it.
       KILL_JOIN_TIMEOUT = 1
 
+      # The first io-event that speaks Ruby 4.1's fiber scheduler interface.
+      # Older ones swap the length and offset of a write there, so a fiber's
+      # first log line spins forever holding the logger's lock.
+      RUBY_4_1_IO_EVENT = Gem::Version.new("1.20.0")
+
       attr_reader :capacity
 
       def initialize(capacity:, on_state_change: nil)
@@ -111,6 +116,17 @@ module Pgbus
         raise LoadError,
               "Async execution mode requires the `async` gem. " \
               "Add `gem \"async\"` to your Gemfile. Original error: #{e.message}"
+      else
+        validate_io_event!
+      end
+
+      def validate_io_event!
+        return if Gem::Version.new(RUBY_VERSION) < Gem::Version.new("4.1")
+        return if Gem::Version.new(IO::Event::VERSION) >= RUBY_4_1_IO_EVENT
+
+        raise LoadError, "Async execution mode on Ruby #{RUBY_VERSION} requires io-event >= #{RUBY_4_1_IO_EVENT} " \
+                         "(loaded: #{IO::Event::VERSION}); older versions hang on the first write from a job. " \
+                         "Run `bundle update io-event async`."
       end
 
       # The pool's one reactor thread, owned by this pool: started once by

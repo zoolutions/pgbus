@@ -12,6 +12,39 @@ RSpec.describe Pgbus::ExecutionPools::AsyncPool do
     pool.wait_for_termination(5)
   end
 
+  # Ruby 4.1 swapped the length and offset of the fiber scheduler's IO hooks.
+  # An io-event older than 1.20.0 then writes zero bytes forever: the worker
+  # spins at its first log line, holding the logger's lock.
+  describe "the io-event floor on Ruby 4.1" do
+    before { require "io/event" }
+
+    context "with an io-event that predates it" do
+      # Nothing was built for the after hook to shut down.
+      subject(:pool) { instance_double(described_class, shutdown: nil, wait_for_termination: nil) }
+
+      it "refuses to start" do
+        stub_const("RUBY_VERSION", "4.1.0")
+        stub_const("IO::Event::VERSION", "1.19.5")
+
+        expect { described_class.new(capacity: 1) }.to raise_error(LoadError, /io-event >= 1\.20\.0.*1\.19\.5/)
+      end
+    end
+
+    it "accepts the first io-event that supports Ruby 4.1" do
+      stub_const("RUBY_VERSION", "4.1.0")
+      stub_const("IO::Event::VERSION", "1.20.0")
+
+      expect(pool.available_capacity).to eq(3)
+    end
+
+    it "accepts an older io-event on an older Ruby" do
+      stub_const("RUBY_VERSION", "4.0.10")
+      stub_const("IO::Event::VERSION", "1.19.5")
+
+      expect(pool.available_capacity).to eq(3)
+    end
+  end
+
   describe "#initialize" do
     it "creates a pool with given capacity" do
       expect(pool.capacity).to eq(3)

@@ -503,7 +503,9 @@ class Views::Docs::Pages::RunningWorkers < DocsUI::Page
       DocsUI::Callout(:warning) do
         plain "Async needs "
         code { 'gem "async"' }
-        plain " and "
+        plain " (on Ruby 4.1, with "
+        code { "io-event" }
+        plain " 1.20.0 or newer) and "
         code { "config.active_support.isolation_level = :fiber" }
         plain ". Don't use it for CPU-bound jobs — they block the reactor. Messages stay "
         plain "protected by the visibility timeout regardless of mode."
