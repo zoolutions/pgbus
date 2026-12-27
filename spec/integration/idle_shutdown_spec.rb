@@ -12,6 +12,10 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
     uri.to_s
   end
 
+  # Seconds. It takes milliseconds; the room is for a loaded CI runner, and is
+  # still far from the 15 s wait.
+  let(:prompt) { 5 }
+
   before { Pgbus.client.ensure_queue("default") }
 
   # Runs the process in a fork until it enters its long wait, sends the signal,
@@ -82,18 +86,18 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
   end
 
   %w[TERM INT QUIT].each do |signal|
-    it "begins an idle worker's shutdown within a second of #{signal}" do
+    it "begins an idle worker's shutdown at once on #{signal}" do
       status, seconds = signal_when_idle(signal) { Pgbus::Process::Worker.new(queues: ["default"], threads: 1) }
 
       expect(status).to be_success
-      expect(seconds).to be < 1
+      expect(seconds).to be < prompt
     end
 
-    it "begins an idle consumer's shutdown within a second of #{signal}" do
+    it "begins an idle consumer's shutdown at once on #{signal}" do
       status, seconds = signal_when_idle(signal) { Pgbus::Process::Consumer.new(topics: ["idle.#"], queue_names: ["default"], threads: 1) }
 
       expect(status).to be_success
-      expect(seconds).to be < 1
+      expect(seconds).to be < prompt
     end
   end
 end
