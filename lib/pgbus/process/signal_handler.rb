@@ -13,7 +13,10 @@ module Pgbus
         (@previous_handlers || {}).keys
       end
 
-      def setup_signals
+      # `wake_signal` is for a loop that idles on a WakeSignal instead of
+      # interruptible_sleep: a signal then ends that wait too. Not both in one
+      # process, since each drains the self-pipe.
+      def setup_signals(wake_signal: nil)
         @signal_queue = Queue.new
         @previous_handlers = {}
         @self_pipe_r, @self_pipe_w = IO.pipe
@@ -25,12 +28,15 @@ module Pgbus
             @self_pipe_w.write_nonblock(".", exception: false)
           end
         end
+        watch_signals(wake_signal) if wake_signal
       end
 
       def restore_signals
         @previous_handlers&.each do |sig, handler|
           trap(sig, handler || "DEFAULT")
         end
+        # Before the pipe closes under it.
+        @signal_watcher&.kill&.join
         @self_pipe_r&.close unless @self_pipe_r&.closed?
         @self_pipe_w&.close unless @self_pipe_w&.closed?
       end
@@ -66,6 +72,19 @@ module Pgbus
       end
 
       private
+
+      # The trap cannot set a WakeSignal itself (issue #712): its event takes a
+      # mutex, and a Thread::Queue pushed from a trap does not wake the thread
+      # the trap interrupted. So a thread waits on the self-pipe and does it.
+      def watch_signals(wake_signal)
+        @signal_watcher = Thread.new do # rubocop:disable ThreadSafety/NewThread -- one per process, ended by restore_signals
+          loop do
+            interruptible_sleep(nil)
+            wake_signal.notify!
+          end
+        end
+        @signal_watcher.name = "pgbus-signals"
+      end
 
       def drain_self_pipe
         loop { @self_pipe_r.read_nonblock(256) }

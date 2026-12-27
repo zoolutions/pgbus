@@ -76,6 +76,39 @@ RSpec.describe Pgbus::Process::SignalHandler do
     end
   end
 
+  # A trap cannot set a WakeSignal (its event takes a mutex), so a process that
+  # idles on one has a thread watch the self-pipe (issue #712).
+  describe "#setup_signals with a wake signal" do
+    let(:wake_signal) { Pgbus::Process::WakeSignal.new }
+
+    before { handler.setup_signals(wake_signal: wake_signal) }
+
+    %w[TERM INT QUIT].each do |signal|
+      it "ends the wait on the wake signal when #{signal} arrives" do
+        Process.kill(signal, Process.pid)
+
+        expect(wake_signal.wait(timeout: 5)).to be true
+        expect(handler.signal_queue.pop(true)).to eq(signal)
+      end
+    end
+
+    it "ends the wait again for a second signal" do
+      2.times do
+        Process.kill("TERM", Process.pid)
+        expect(wake_signal.wait(timeout: 5)).to be true
+      end
+    end
+
+    it "ends with restore_signals" do
+      watcher = Thread.list.find { |thread| thread.name == "pgbus-signals" }
+      expect(watcher).to be_alive
+
+      handler.restore_signals
+
+      expect(watcher).not_to be_alive
+    end
+  end
+
   describe "#restore_signals" do
     it "restores previous signal handlers" do
       handler.setup_signals

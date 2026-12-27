@@ -12,13 +12,14 @@ module Pgbus
     # notifications. Callers must ensure only one thread calls +wait+ at
     # a time. In pgbus this is guaranteed because each Worker has exactly
     # one main loop thread that calls +wait+, while +notify!+ can be
-    # called from any thread (signal handlers, lifecycle transitions).
+    # called from any thread (the signal watcher, lifecycle transitions)
+    # but not from a signal trap: the event takes a mutex.
     #
     # Usage:
     #   signal = WakeSignal.new
     #   # In worker thread (single waiter):
     #   signal.wait(timeout: 5)  # blocks until signaled or timeout
-    #   # In another thread (e.g. signal handler, lifecycle transition):
+    #   # In another thread (e.g. signal watcher, lifecycle transition):
     #   signal.notify!           # wakes the waiting thread
     class WakeSignal
       def initialize

@@ -195,7 +195,7 @@ module Pgbus
 
       def run
         quiet_active_job_logs
-        setup_signals
+        setup_signals(wake_signal: @wake_signal)
         start_heartbeat
         resolve_wildcard_queues
         ensure_fair_indexes
