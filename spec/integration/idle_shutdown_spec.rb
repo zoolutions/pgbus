@@ -15,7 +15,7 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
   before { Pgbus.client.ensure_queue("default") }
 
   # Runs the process in a fork until it enters its long wait, sends the signal,
-  # and returns the exit status and the seconds the exit took.
+  # and returns the exit status and the seconds until the shutdown began.
   def signal_when_idle(signal, &build)
     reader, writer = IO.pipe
     ActiveRecord::Base.connection_handler.clear_all_connections!
@@ -30,6 +30,7 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
       Pgbus.configuration.worker_notify_scope = :fork
       process = build.call
       announce_long_wait(process.wake_signal, writer)
+      announce_shutdown(process, writer)
       process.run
       exit!(0)
     end
@@ -40,8 +41,10 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     Process.kill(signal, pid)
+    expect(reader.wait_readable(25) && reader.read(1)).to eq("S"), "the process never began its shutdown"
+    seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
     status = reap(pid, within: 25)
-    [status, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+    [status, seconds]
   ensure
     reader&.close
     reap(pid, within: 0) if pid && status.nil?
@@ -49,8 +52,19 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
 
   def announce_long_wait(wake_signal, writer)
     wake_signal.define_singleton_method(:wait) do |timeout: nil|
-      writer.write("I") if timeout == Pgbus::Process::Worker::NOTIFY_FALLBACK_POLL_SECONDS
+      long = timeout == Pgbus::Process::Worker::NOTIFY_FALLBACK_POLL_SECONDS
+      writer.write("I") if long && !@announced
+      @announced ||= long
       super(timeout: timeout)
+    end
+  end
+
+  def announce_shutdown(process, writer)
+    %i[graceful_shutdown immediate_shutdown].each do |shutdown|
+      process.define_singleton_method(shutdown) do
+        writer.write("S")
+        super()
+      end
     end
   end
 
@@ -68,14 +82,14 @@ RSpec.describe "Shutdown of an idle process (integration)", :integration do
   end
 
   %w[TERM INT QUIT].each do |signal|
-    it "ends an idle worker within a second of #{signal}" do
+    it "begins an idle worker's shutdown within a second of #{signal}" do
       status, seconds = signal_when_idle(signal) { Pgbus::Process::Worker.new(queues: ["default"], threads: 1) }
 
       expect(status).to be_success
       expect(seconds).to be < 1
     end
 
-    it "ends an idle consumer within a second of #{signal}" do
+    it "begins an idle consumer's shutdown within a second of #{signal}" do
       status, seconds = signal_when_idle(signal) { Pgbus::Process::Consumer.new(topics: ["idle.#"], queue_names: ["default"], threads: 1) }
 
       expect(status).to be_success

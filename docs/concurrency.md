@@ -28,6 +28,7 @@ stops the thread.
 | | `pgbus-visibility-heartbeat` | `VisibilityHeartbeat`, started by the first tracked job; `Worker#shutdown` calls `stop` |
 | | `pgbus-completer` (worker, `completion_batching` only) | `Process::Completer`, one per worker; `Worker#shutdown` calls `stop` after the pool terminated, `Worker#immediate_shutdown` before it kills the pool. `stop` flushes what is pending and joins; job threads wait on a per-job `Waiter` (Mutex + ConditionVariable) |
 | | notify listener (fork scope) or wake pipe watcher (supervisor scope) | `Process::NotifyListener` / `Process::WakePipe`; `stop` joins it |
+| | `pgbus-signals`, which waits on the signal self-pipe and ends the claim loop's idle wait (the trap cannot take the wake signal's mutex) | `Process::SignalHandler#setup_signals`; `restore_signals` kills and joins it before the pipe closes |
 | | process heartbeat (`Concurrent::TimerTask`) | `Process::Heartbeat`; `stop` shuts the timer down (a beat in flight finishes on its own) |
 | Supervisor | the notify hub's one listener (supervisor scope: one LISTEN connection per host, forks are woken over pipes) | `Process::NotifyHub`; `stop` joins it |
 | | process heartbeat (`Concurrent::TimerTask`) | `Process::Heartbeat`; `stop` shuts the timer down |
