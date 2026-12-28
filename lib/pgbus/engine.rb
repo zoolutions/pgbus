@@ -83,15 +83,22 @@ module Pgbus
       config.deploy_tasks = tasks if tasks.present?
     end
 
-    initializer "pgbus.db" do
+    # After the app's initializers, which set connects_to.
+    initializer "pgbus.db", after: :load_config_initializers do
       ActiveSupport.on_load(:active_record) do
-        Pgbus::BusRecord.connects_to(**Pgbus.configuration.connects_to) if Pgbus.configuration.connects_to
-
         # Disconnect the gem's own pools before any database purge/drop, so an
         # idle boot-time BusRecord session on a dedicated pgbus database can
         # never block that same process's DROP DATABASE (issue #409). No-op
         # when pgbus runs in the primary database (no BusRecord-owned pool).
         ActiveRecord::Tasks::DatabaseTasks.singleton_class.prepend(Pgbus::DatabaseTasksGuard)
+
+        # connects_to needs both: Active Record with its configurations, which
+        # an earlier hook sets, and BusRecord fully defined. BusRecord's own
+        # `class` line can be what runs this hook, so wait for the one it runs
+        # at the end of its body (issue #710).
+        ActiveSupport.on_load(:pgbus_bus_record) do
+          connects_to(**Pgbus.configuration.connects_to) if Pgbus.configuration.connects_to
+        end
       end
     end
 

@@ -41,5 +41,10 @@ module Pgbus
       end
     end
     private_class_method :owns_pool?
+
+    # The engine's "pgbus.db" initializer applies connects_to from this hook.
+    # Active Record's alone is too early: it can fire while the `class` line
+    # above autoloads ActiveRecord::Base, before this constant exists (#710).
+    ActiveSupport.run_load_hooks(:pgbus_bus_record, self)
   end
 end

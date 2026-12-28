@@ -283,12 +283,9 @@ RSpec.describe Pgbus::Engine do
       Pgbus.configuration.connects_to = connects
       allow(Pgbus::BusRecord).to receive(:connects_to)
 
-      block.call
-      ActiveSupport.run_load_hooks(:active_record, ActiveRecord::Base)
+      block.call # both classes are loaded, so the hooks run at once
 
-      # on_load(:active_record) fires the block once per already-loaded model
-      # plus the explicit run above, so assert the contract (called with the
-      # configured args) rather than a brittle exact call count.
+      # Once per time :active_record was announced: another spec may repeat it.
       expect(Pgbus::BusRecord).to have_received(:connects_to).with(**connects).at_least(:once)
     end
 
@@ -297,7 +294,6 @@ RSpec.describe Pgbus::Engine do
       allow(Pgbus::BusRecord).to receive(:connects_to)
 
       block.call
-      ActiveSupport.run_load_hooks(:active_record, ActiveRecord::Base)
 
       expect(Pgbus::BusRecord).not_to have_received(:connects_to)
     end
@@ -306,7 +302,6 @@ RSpec.describe Pgbus::Engine do
       Pgbus.configuration.connects_to = nil
 
       block.call
-      ActiveSupport.run_load_hooks(:active_record, ActiveRecord::Base)
 
       expect(ActiveRecord::Tasks::DatabaseTasks.singleton_class.ancestors)
         .to include(Pgbus::DatabaseTasksGuard)

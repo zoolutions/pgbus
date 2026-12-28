@@ -2,6 +2,9 @@
 
 ENV["RAILS_ENV"] = "test"
 require_relative "dummy/config/environment"
+# Under the app's own configuration, so an example that sets a made-up connects_to
+# is never the first to load the class, which would configure it for real.
+Pgbus.const_get(:BusRecord)
 
 require "spec_helper"
 require "rspec/rails"
