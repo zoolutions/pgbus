@@ -127,7 +127,7 @@ module Pgbus
       end
 
       def run
-        setup_signals
+        setup_signals(wake_signal: @wake_signal)
         start_heartbeat
         setup_subscriptions
         ensure_fair_indexes
